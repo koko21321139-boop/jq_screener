@@ -119,6 +119,10 @@ input[type=search]{width:100%;font:inherit;padding:9px 11px;border:1px solid var
 .os-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;font-size:11.5px;color:var(--muted);margin-top:4px}
 .os-nums b{display:block;color:var(--ink);font-family:var(--num);font-size:13px}
 .more{display:block;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);margin-top:4px}
+.bt{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px;font-variant-numeric:tabular-nums}
+.bt th,.bt td{padding:6px 3px;text-align:right;border-top:1px solid rgba(128,128,128,.22);white-space:nowrap}
+.bt th:first-child{text-align:left;font-weight:500;white-space:normal}
+.bt tr:first-child th{border-top:0;opacity:.7;font-weight:500}
 </style>
 </head>
 <body>
@@ -429,17 +433,18 @@ function bRow(i) {
     ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
 }
 function btView() {
-  if (!BBT?.variants?.length) return `<p class="note">10年バックテストは、Actionsの「バックテスト（B 底打ち反転・10年）」を動かすと、ここに表示されます。</p>`;
-  const row = x => `<article class="card"><div class="row1"><span class="name" style="max-width:none">${esc(x.label)}</span></div>
-    ${x.n < 5 ? `<div class="meta">件数が少ないため省略（${x.n}件）</div>` : `<div class="perf"><div>件数<b>${x.n.toLocaleString('ja-JP')}</b></div><div>勝率<b>${x.win}%</b></div>
-      <div>平均<b>${sgn(x.mean, 2)}</b></div><div>中央値<b>${sgn(x.median, 2)}</b></div>
-      <div>平均の勝ち<b>${sgn(x.avgWin)}</b></div><div>平均の負け<b>${sgn(x.avgLoss)}</b></div>
-      <div>最大の負け<b>${sgn(x.worst)}</b></div><div>損益比（PF）<b>${x.pf ?? '—'}</b></div>
-      <div>平均保有<b>${x.held}日</b></div><div>損切りで終了<b>${x.stopRate}%</b></div>
-      <div>20日後（ルールなし）<b>${sgn(x.r20, 2)}</b></div><div>同じ期間のTOPIX<b>${sgn(x.b20, 2)}</b></div></div>
-    <details><summary class="meta">年ごと</summary><table>${x.years.map(y => `<tr><td>${y.y}</td><td>${y.n}件</td><td>勝率${y.win}%</td><td>${sgn(y.mean, 2)}</td></tr>`).join('')}</table></details>`}</article>`;
-  return `<div class="sec">10年バックテスト（${BBT.from.replaceAll('-', '/')}〜${BBT.to.replaceAll('-', '/')}）</div>${BBT.variants.map(row).join('')}
-    <p class="note">シグナルの日の終値で買い、損切り（買値-8%ともみ合いの安値-1%の高い方）・25日線割れ（終値）・60営業日のどれかで売った成績です。上場廃止した銘柄も含みます。手数料・税金・約定のずれは含みません。同じ銘柄のシグナルは20営業日あけています。</p>`;
+  if (!BBT?.signs?.length) return `<p class="note">初動のバックテストは、Actionsの「バックテスト（B 底打ち反転・10年）」を動かすと、ここに表示されます。</p>`;
+  const d = x => x.replaceAll('-', '/');
+  const row = x => `<tr><th scope="row">${esc(x.name)}</th><td>${x.n.toLocaleString('ja-JP')}</td>${x.n < 5 ? '<td colspan="4">件数不足</td>'
+    : `<td>${x.win}%</td><td>${sgn(x.mean, 2)}</td><td>${x.pf ?? '—'}</td><td>${sgn(x.ex, 2)}</td>`}</tr>`;
+  const card = g => `<article class="card"><div class="row1"><span class="name" style="max-width:none">${esc(g.label)}</span></div>
+    <table class="bt"><tr><th>条件</th><th>件数</th><th>勝率</th><th>平均</th><th>PF</th><th>対TOPIX</th></tr>${g.rows.map(row).join('')}</table>
+    <details><summary class="meta">前半・後半と年ごと</summary>
+      <table class="bt"><tr><th>条件</th><th>前半</th><th>後半</th><th>最大の負け</th></tr>${g.rows.filter(x => x.n >= 5).map(x => `<tr><th scope="row">${esc(x.name)}</th><td>${sgn(x.h1, 2)}</td><td>${sgn(x.h2, 2)}</td><td>${sgn(x.worst)}</td></tr>`).join('')}</table>
+      ${(x => x?.years ? `<p class="meta">「${esc(x.name)}」の年ごと</p><table class="bt"><tr><th>年</th><th>件数</th><th>勝率</th><th>平均</th><th>対TOPIX</th></tr>${x.years.map(y => `<tr><th scope="row">${y.y}</th><td>${y.n}</td><td>${y.win}%</td><td>${sgn(y.mean, 2)}</td><td>${sgn(y.ex, 2)}</td></tr>`).join('')}</table>` : '')(g.rows.find(x => x.name === (g.key === 'A' ? 'アプリ45点以上' : '両方')))}</details></article>`;
+  return `<div class="sec">初動のバックテスト（${d(BBT.from)}〜${d(BBT.to)}）</div>${BBT.signs.map(card).join('')}
+    ${BBT.worst?.length ? `<details class="card"><summary class="meta">大きく負けた取引（確認用）</summary><table class="bt"><tr><th>銘柄</th><th>買った日</th><th>損益</th><th>保有</th></tr>${BBT.worst.map(w => `<tr><th scope="row">${esc(w.code)}</th><td>${d(w.date)}</td><td>${sgn(w.ret)}</td><td>${w.held}日</td></tr>`).join('')}</table></details>` : ''}
+    <p class="note">PFは「勝ちの合計÷負けの合計」で、1を超えると利益です。対TOPIXは、同じ日に買って同じ日に売ったTOPIX連動ETFとの差です。RSは売買代金1億円以上の銘柄の中での順位、業績は買う前日までに発表された決算だけで判定しています。シグナルの日の終値で買い、損切り（買値-8%ともみ合いの安値-1%の高い方）・25日線割れ（終値）・60営業日のどれかで売った成績です。上場廃止した銘柄も含みます。手数料・税金・約定のずれは含みません。前半・後半の境目は${d(BBT.mid)}です。</p>`;
 }
 function bView() {
   const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
