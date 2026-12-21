@@ -1,0 +1,57 @@
+name: スクリーニング（J-Quants）
+
+on:
+  schedule:
+    - cron: '17 9 * * 1-5'     # 平日 18:17（日本時間）：J-Quants の当日の株価が出たあと
+    - cron: '41 21 * * 0-4'    # 平日 6:41（日本時間）：前日の夕方以降に出た決算短信を反映
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: jq-screen
+
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90              # 初回は過去分（株価約2年・決算短信約3年）をまとめて取るので長め
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pandas numpy cryptography
+      # J-Quants の生データは Actions のキャッシュにだけ置く（リポジトリには入れない＝公開されない）
+      - name: 前回までの取得データを戻す
+        uses: actions/cache/restore@v4
+        with:
+          path: .jqcache
+          key: jq-${{ github.run_id }}
+          restore-keys: jq-
+      - name: J-Quants から取得して判定し、暗号化して保存
+        run: python scripts/jq_screen.py
+        env:
+          JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
+          JQ_PASS: ${{ secrets.JQ_PASS }}
+          UNIVERSE: ${{ vars.UNIVERSE }}
+          MIN_TURNOVER: ${{ vars.MIN_TURNOVER }}
+      - name: 取得データをキャッシュに保存（途中で失敗しても、取れた分は次回に使う）
+        if: always() && hashFiles('.jqcache/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .jqcache
+          key: jq-${{ github.run_id }}
+      - name: 暗号化した結果を保存
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/screen.enc.json data/history.enc.json
+          git diff --cached --quiet && echo "変更なし" && exit 0
+          git commit -m "スクリーニング（$(TZ=Asia/Tokyo date +%F)）"
+          git reset --hard HEAD
+          for i in 1 2 3; do
+            git pull --rebase -X theirs && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep 10
+          done
+          exit 1
