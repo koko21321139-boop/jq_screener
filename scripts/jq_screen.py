@@ -1,0 +1,220 @@
+"""
+J-Quants 版スクリーニング（自分専用）。
+
+  1. 銘柄一覧・株価（調整後の四本値）・TOPIX連動ETF（1306）を J-Quants から取る（キャッシュして毎日の差分だけ）
+  2. 決算短信と決算発表予定日から業績の指標を計算（jq_fins.py）
+  3. 判定は screen.py（Yahoo 版と同じ。バックテストで確かめたトレンドテンプレート・VCP・RS など）をそのまま使う
+  4. 結果を合言葉（JQ_PASS）で暗号化して data/screen.enc.json・data/history.enc.json に保存する
+
+J-Quants の規約上、データ（と、それから作った分析結果）を他人が見られる形で置けないので、
+公開リポジトリには暗号化したものだけを置く。作業用のファイルは .jqwork/（コミットしない）に置き、
+公開される実行ログにも銘柄ごとの数字は出さない。
+必要な Secret：JQUANTS_API_KEY、JQ_PASS
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import pickle
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import jq_api
+import jq_crypto
+import jq_fins
+from jq_api import code4, log
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
+WORK = ROOT / ".jqwork"          # screen.py の作業場所（暗号化前のファイル。コミットしない）
+CACHE = ROOT / ".jqcache"        # J-Quants の生データ（Actions のキャッシュ。公開されない）
+JST = timezone(timedelta(hours=9))
+PASS = os.environ.get("JQ_PASS", "").strip()
+PRICE_DAYS = int(os.environ.get("JQ_PRICE_DAYS") or 760)   # 株価の初回取得：約2年（200日線・52週・RSに足りる量）
+BENCH = "1306"                   # TOPIX連動ETF（地合い・RSライン用。Yahoo 版と同じ）
+FIELDS = {"AdjO": "Open", "AdjH": "High", "AdjL": "Low", "AdjC": "Close", "AdjVo": "Volume"}
+MARKETS = {"プライム", "スタンダード", "グロース"}
+
+
+# ---------------- 暗号化した前回分の読み書き ----------------
+ENC = {"screen.json": "screen.enc.json", "history.json": "history.enc.json"}
+
+
+def restore_work():
+    """前回の結果（暗号化）を作業場所に戻す。新規通過・連続日数の判定に使う。"""
+    WORK.mkdir(exist_ok=True)
+    for plain, enc in ENC.items():
+        p = DATA / enc
+        if p.exists():
+            try:
+                (WORK / plain).write_text(json.dumps(jq_crypto.decrypt(json.loads(p.read_text()), PASS),
+                                                     ensure_ascii=False), encoding="utf-8")
+            except Exception as e:
+                log(f"前回の {enc} を開けませんでした（合言葉を変えた？）。最初から作ります", type(e).__name__)
+
+
+def seal_work():
+    DATA.mkdir(exist_ok=True)
+    for plain, enc in ENC.items():
+        p = WORK / plain
+        if p.exists():
+            box = jq_crypto.encrypt(json.loads(p.read_text(encoding="utf-8")), PASS)
+            (DATA / enc).write_text(json.dumps(box), encoding="utf-8")
+
+
+# ---------------- 銘柄一覧 ----------------
+def universe_from_master(today: date) -> dict:
+    rows = jq_api.get("/equities/master", {"date": today.isoformat()}) or jq_api.get("/equities/master")
+    stocks = {}
+    for x in rows:
+        mk = x.get("MktNm")
+        if mk not in MARKETS or x.get("S33") in (None, "", "9999"):
+            continue
+        sc = x.get("ScaleCat") or ""
+        stocks[code4(x["Code"])] = {"name": x.get("CoName", ""), "sector": x.get("S33Nm", ""), "market": mk,
+                                    "scale": sc.replace("TOPIX ", "") if sc.startswith("TOPIX") else ""}
+    if len(stocks) < int(os.environ.get("JQ_MIN_STOCKS") or 1000):
+        sys.exit(f"銘柄一覧が {len(stocks)} 社しか取れませんでした")
+    log(f"銘柄一覧 {len(stocks)} 社")
+    return {"updated": today.isoformat(), "stocks": stocks}
+
+
+# ---------------- 株価（キャッシュ＋差分） ----------------
+def load_bars() -> pd.DataFrame:
+    try:
+        with gzip.open(CACHE / "bars.pkl.gz", "rb") as f:
+            return pickle.load(f)
+    except Exception:
+        return pd.DataFrame(columns=["Date", "Code", *FIELDS])
+
+
+def save_bars(df: pd.DataFrame):
+    CACHE.mkdir(exist_ok=True)
+    with gzip.open(CACHE / "bars.pkl.gz", "wb", compresslevel=3) as f:
+        pickle.dump(df, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+
+def to_frame(rows: list[dict]) -> pd.DataFrame:
+    df = pd.DataFrame([{"Date": r.get("Date"), "Code": code4(r.get("Code")), **{k: r.get(k) for k in FIELDS}}
+                       for r in rows])
+    if df.empty:
+        return pd.DataFrame(columns=["Date", "Code", *FIELDS])
+    for k in FIELDS:
+        df[k] = pd.to_numeric(df[k], errors="coerce")
+    return df
+
+
+def update_bars(bars: pd.DataFrame, today: date) -> pd.DataFrame:
+    last = pd.to_datetime(bars["Date"]).max().date() if len(bars) else None
+    start = last + timedelta(days=1) if last else today - timedelta(days=PRICE_DAYS)
+    days = [start + timedelta(days=k) for k in range((today - start).days + 1)]
+    days = [d for d in days if d.weekday() < 5]
+    log(f"株価：{len(days)}日分を取得（{start}〜{today}）")
+    new, resplit = [], set()
+    for k, d in enumerate(days):
+        rows = jq_api.get("/equities/bars/daily", {"date": d.isoformat()})
+        for r in rows:
+            if str(r.get("AdjFactor") or "1") not in ("1", "1.0") or r.get("ExRT"):
+                resplit.add(code4(r.get("Code")))     # 分割など：その銘柄は過去分を調整後の値で取り直す
+        if rows:
+            new.append(to_frame(rows))
+        if k % 100 == 99:
+            log(f"  {k + 1}/{len(days)}日")
+    if new:
+        bars = pd.concat([bars, *new], ignore_index=True)
+    if last and resplit:
+        log(f"分割などで過去の株価を取り直す銘柄 {len(resplit)}")
+        for c in sorted(resplit):
+            rows = jq_api.get("/equities/bars/daily", {"code": c, "from": (today - timedelta(days=PRICE_DAYS)).isoformat()})
+            if rows:
+                bars = pd.concat([bars[bars["Code"] != c], to_frame(rows)], ignore_index=True)
+    bars = bars.drop_duplicates(["Date", "Code"], keep="last")
+    keep_from = (today - timedelta(days=PRICE_DAYS + 30)).isoformat()
+    return bars[bars["Date"] >= keep_from].sort_values(["Code", "Date"]).reset_index(drop=True)
+
+
+def price_dict(bars: pd.DataFrame, codes: set) -> dict:
+    """screen.py が使う形 {"1234.T": DataFrame(Open, High, Low, Close, Volume)} にする。"""
+    out = {}
+    sub = bars[bars["Code"].isin(codes | {BENCH})]
+    for c, g in sub.groupby("Code", sort=False):
+        df = g.set_index(pd.to_datetime(g["Date"]))[list(FIELDS)].rename(columns=FIELDS).sort_index()
+        df = df.dropna(subset=["Close"])
+        if len(df) >= 60:
+            out[f"{c}.T"] = df
+    return out
+
+
+# ---------------- 実行 ----------------
+def main():
+    if not jq_api.KEY or not PASS:
+        sys.exit("JQUANTS_API_KEY と JQ_PASS の両方を Secret に登録してください")
+    today = datetime.now(JST).date()
+    restore_work()
+
+    u = universe_from_master(today)
+    bars = load_bars()
+    try:
+        bars = update_bars(bars, today)
+    finally:
+        save_bars(bars)
+    prices = price_dict(bars, set(u["stocks"]))
+    if f"{BENCH}.T" not in prices:
+        sys.exit("TOPIX連動ETF（1306）の株価が取れませんでした")
+
+    store = jq_fins.load_fins()
+    try:
+        added = jq_fins.update_fins(store, today)
+    finally:
+        jq_fins.save_cache(store)
+    log(f"財務情報：新しく {added} 件、{len(store['recs'])} 社分")
+    nxt = jq_fins.next_earnings(today)
+    log(f"決算発表予定日：{len(nxt)} 社")
+
+    fins = {}
+
+    def calc(c: str) -> dict:
+        if c not in fins:
+            fins[c] = jq_fins.compute(store["recs"].get(c, []), today) or {}
+        return fins[c]
+
+    def fundamentals(ticker: str) -> dict:
+        c = ticker.split(".")[0]
+        r = calc(c)
+        return {"fetched": today.isoformat(), "qEpsYoY": r.get("qEpsYoY"), "qRevYoY": r.get("qRevYoY"),
+                "inst": None, "roe": None, "epsAnnual": r.get("epsAnnual") or [], "epsQuarter": [],
+                "epsYoYs": r.get("epsYoYs") or [], "revYoYs": r.get("revYoYs") or [],
+                "accelEps": r.get("accelEps"), "accelRev": r.get("accelRev"), "nextEarnings": nxt.get(c)}
+
+    # screen.py を J-Quants のデータで動かす（判定ロジックは Yahoo 版と同じ）
+    import screen
+    screen.DATA = WORK
+    screen.universe = lambda: u
+    screen.MARKET_ETF = f"{BENCH}.T"
+    os.environ.setdefault("FUND_DAYS", "0")
+    screen.FUND_DAYS = 0                              # 業績は毎回キャッシュから計算し直す（APIは使わない）
+    screen.run(prices=prices, fundamentals_fn=fundamentals)
+
+    # 仕上げ：C・A を J-Quants の計算に置き換え（年間の伸びは分割の影響がない純利益で）、予想修正などを足す
+    sj = json.loads((WORK / "screen.json").read_text(encoding="utf-8"))
+    for it in sj.get("items", []):
+        if "cs" not in it:
+            continue
+        r = calc(it["code"])
+        it["cs"]["C"], it["cs"]["A"] = r.get("C"), r.get("A")
+        it["jq"] = {k: r.get(k) for k in ("rev", "fcNpYoY", "fcFY", "period", "lastDisc")}
+    sj["source"] = "J-Quants"
+    (WORK / "screen.json").write_text(json.dumps(sj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    seal_work()
+    n = sum(1 for i in sj.get("items", []) if i.get("ttPass") == 8)
+    log(f"暗号化して保存しました（{sj.get('asof')}、{len(sj.get('items', []))} 銘柄、通過 {n}）")
+
+
+if __name__ == "__main__":
+    main()
