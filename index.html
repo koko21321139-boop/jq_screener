@@ -195,7 +195,7 @@ const trend = arr => (arr || []).length ? arr.map(v => (v > 0 ? '+' : '') + v.to
 
 function detail(i) {
   const f = i.fund || {}, labels = D.ttLabels;
-  const csRows = [['直近四半期の純利益（前年比）', sgn(f.qEpsYoY)], ['売上高（前年比）', sgn(f.qRevYoY)],
+  const csRows = [['直近四半期の純利益（前年比）', f.qEpsYoY != null ? sgn(f.qEpsYoY) : esc(i.jq?.npNote || '—')], ['売上高（前年比）', sgn(f.qRevYoY)],
     ['年間EPS', (f.epsAnnual || []).map(([d, v]) => `${d.slice(2, 4)}/${d.slice(5)}:${v}`).join(' ') || '—'],
     ['機関投資家の保有', f.inst == null ? '—' : f.inst.toFixed(1) + '%'], ['ROE', f.roe == null ? '—' : f.roe.toFixed(1) + '%']];
   return `<details><summary>条件の詳細 ›</summary>
@@ -422,6 +422,7 @@ function card(i) {
     i.ud >= 1.2 && '<span class="pill">買い集め</span>', i.ud != null && i.ud <= 0.8 && '<span class="pill warn">売り抜け</span>',
     i.extended && `<span class="pill warn">伸びすぎ +${i.ext50.toFixed(0)}%</span>`,
     frozen(i) && '<span class="pill hot">⚠ 値動き停止（TOB等？）</span>',
+    i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
     i.jq?.rev && `<span class="pill ${i.jq.rev.dir === 'up' ? 'ok' : 'warn'}">${i.jq.rev.dir === 'up' ? '上方修正' : '下方修正'} ${i.jq.rev.chg > 0 ? '+' : ''}${i.jq.rev.chg}%</span>`,
     DISC.dilution?.[i.code] && `<span class="pill warn">⚠ 増資等の届出 ${esc(DISC.dilution[i.code].date.slice(5).replace('-', '/'))}</span>`,
     (d => d != null && d >= 0 && d <= 14 && `<span class="pill warn">決算まで${d}日</span>`)(daysTo(i)),
