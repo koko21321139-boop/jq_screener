@@ -1,13 +1,16 @@
 """
-B（底打ち反転・小ブレイク）の10年バックテスト（J-Quants・自分専用）。
+「初動」のサインの10年バックテスト（J-Quants・自分専用）：RS と業績で絞ると成績が良くなるかを測る。
 
-  - 株価：J-Quants の日足を日付ごとに約10年分（その日に上場していた全銘柄＝上場廃止した銘柄も含む）
-    初回は時間がかかる（1日1回の取得×約2,450日）。取れた分は Actions のキャッシュに置き、次回は差分だけ
-  - 判定：brev.py（毎日のスクリーニングと同じ）。比較のため A（上昇トレンド中のブレイク。RSの条件は除く）も出す
+  - サイン：B（底打ち反転・brev.py）、ステージ1→2、200日線の回復、RSラインの先行、ポケットピボット、
+            A（上昇トレンド中のブレイク。毎日のアプリの「通過」＋ブレイクと同じ条件）
+  - 絞り込み：なし／RS70以上／増益・黒字転換／両方／両方＋地合い上昇。A は「アプリの点数45点以上」も出す
+      RS   ：その日の売買代金1億円以上の全銘柄（上場廃止も含む）の中での順位（アプリと同じ計算式）
+      業績 ：シグナルの前日までに開示された決算短信だけで判定（当日の引け後の発表を先取りしない）
+  - 期間：業績の前年比がそろう 2018-07 以降。すべての行を同じ期間でそろえる
   - 売買：シグナルの日の終値で買う。損切りは「買値-8%」と「もみ合いの安値-1%」の高い方。
-          25日線を終値で割ったら翌日…ではなくその日の終値で売る。最長60営業日。手数料は含まない
-  - 結果は合言葉（JQ_PASS）で暗号化して data/backtest_b.enc.json に保存（アプリの「底打ち」タブに表示）
-    公開される実行ログには、銘柄・成績の数字を出さない
+          25日線を終値で割ったらその日の終値で売る。最長60営業日。手数料は含まない
+  - 株価・決算は .jqbt/（Actions のキャッシュ）に置き、次回は差分だけ取る
+  - 結果は合言葉（JQ_PASS）で暗号化して data/backtest_b.enc.json に保存。公開ログに銘柄・成績は出さない
 必要な Secret：JQUANTS_API_KEY、JQ_PASS
 """
 
@@ -28,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brev
 import jq_api
 import jq_crypto
+import jq_fins
 from jq_api import code4, log
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,6 +42,8 @@ PASS = os.environ.get("JQ_PASS", "").strip()
 YEARS = float(os.environ.get("BT_YEARS") or 10)
 FIELDS = {"AdjO": "Open", "AdjH": "High", "AdjL": "Low", "AdjC": "Close", "AdjVo": "Volume"}
 BENCH = "1306"
+FROM = os.environ.get("BT_FROM") or "2018-07-01"
+MID = os.environ.get("BT_MID") or "2022-10-01"      # 前半・後半の境目
 HOLD = 60
 GAP = 20           # 同じ銘柄のシグナルは20営業日あける（続けて出たものは最初の1回だけ）
 
@@ -71,15 +77,30 @@ def update(c: dict, today: date):
     want = [start + timedelta(days=k) for k in range((today - start).days + 1)]
     want = [d.isoformat() for d in want if d.weekday() < 5 and d.isoformat() not in c["days"]]
     log(f"株価：未取得 {len(want)} 日")
+    old = [d for d, x in c["days"].items() if x is not None]      # 前回までに取った分（その時点の分割調整になっている）
+    newest, split = max(old, default=""), {}
     for k, d in enumerate(want):
         rows = jq_api.get("/equities/bars/daily", {"date": d})
         if rows:
             c["days"][d] = day_frame(rows)
+            if newest and d > newest:                 # 前回の取得より後の株式分割 → 古い株価をあとで調整し直す
+                for r in rows:
+                    f = jq_api.num(r.get("AdjFactor"))
+                    if f and f != 1:
+                        split[code4(r.get("Code"))] = split.get(code4(r.get("Code")), 1.0) * f
         elif d < (today - timedelta(days=7)).isoformat():
             c["days"][d] = None      # 休日は None（次回また取りにいかない）。直近7日はまだ出ていないだけかもしれないので記録しない
-        if k % 200 == 199:
+        if k % 200 == 199 and not old:                # 分割の調整前に途中保存しない（2回目以降は最後にまとめて保存）
             save_cache(c)
             log(f"  {k + 1}/{len(want)}日")
+    for d in old if split else []:
+        x = c["days"][d]
+        m = x["Code"].map(split)
+        if m.notna().any():
+            m = m.fillna(1.0).astype("float32")
+            for col in ("Open", "High", "Low", "Close"):
+                x[col] = x[col] * m
+            x["Volume"] = x["Volume"] / m
     # 株式（ETF などを除く）の判定：半年ごとの銘柄一覧の業種コードで
     for y in range(int(YEARS) + 1):
         for m in (1, 7):
@@ -94,6 +115,74 @@ def update(c: dict, today: date):
         if x.get("S33") not in (None, "", "9999"):
             c["stocks"].add(code4(x["Code"]))
     save_cache(c)
+
+
+def update_fins(today: date) -> dict:
+    """決算短信を日付ごとに約10年分。初回は約50分（1分60回の上限のため）。途中で止まっても続きから。"""
+    path = CACHE / "fins.json.gz"
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            st = json.load(f)
+    except Exception:
+        st = {"last": None, "recs": {}}
+
+    def save():
+        CACHE.mkdir(exist_ok=True)
+        with gzip.open(CACHE / "fins.tmp", "wt", encoding="utf-8", compresslevel=3) as f:
+            json.dump(st, f, ensure_ascii=False, separators=(",", ":"))
+        (CACHE / "fins.tmp").replace(path)
+
+    start = date.fromisoformat(st["last"]) - timedelta(days=3) if st["last"] else today - timedelta(days=int(YEARS * 365.25) + 10)
+    days = [start + timedelta(days=k) for k in range((today - start).days + 1)]
+    days = [d for d in days if d.weekday() < 5]
+    log(f"決算：未取得 {len(days)} 日")
+    seen = {k: {r["DiscNo"] for r in v} for k, v in st["recs"].items()}
+    for k, d in enumerate(days):
+        for r in jq_api.get("/fins/summary", {"date": d.isoformat()}):
+            code, no = code4(r.get("Code")), r.get("DiscNo")
+            if code and no not in seen.setdefault(code, set()):
+                seen[code].add(no)
+                st["recs"].setdefault(code, []).append({f: r.get(f, "") for f in jq_fins.KEEP})
+        st["last"] = d.isoformat()
+        if k % 200 == 199:
+            save()
+            log(f"  {k + 1}/{len(days)}日")
+    save()
+    return {k: sorted(v, key=lambda r: (r["DiscDate"], r.get("DiscTime") or "")) for k, v in st["recs"].items()}
+
+
+def rs_table(p: pd.DataFrame, stocks: set) -> dict:
+    """日ごとの RS 順位（1〜99）。アプリと同じ式（直近3か月を2倍に重み付けした1年の騰落率）。"""
+    q = p[p["Code"].isin(stocks)]
+    g = q.groupby("Code", sort=False)["Close"]
+    c = q["Close"].astype(float)
+    ch = lambda n: c / g.shift(n).astype(float) - 1
+    raw = 2 * ch(63) + ch(126) + ch(189) + ch(252)
+    turn = (c * q["Volume"].astype(float)).groupby(q["Code"], sort=False).rolling(20).mean().reset_index(level=0, drop=True)
+    raw = raw.where(turn >= brev.MIN_TURNOVER)
+    rs = (raw.groupby(q["Date"]).rank(pct=True) * 98 + 1).round()
+    t = pd.DataFrame({"Code": q["Code"], "Date": q["Date"], "rs": rs}).dropna()
+    return {code: x.set_index("Date")["rs"] for code, x in t.groupby("Code", sort=False)}
+
+
+def fund_at(recs: list[dict] | None, d: pd.Timestamp) -> dict:
+    """その日の前日までに開示された決算だけで計算した業績。"""
+    day = d.date().isoformat()
+    past = [r for r in recs or [] if r["DiscDate"] < day]
+    try:
+        return (jq_fins.compute(past, d.date()) if past else None) or {}
+    except Exception:
+        return {}
+
+
+def app_score(g: pd.DataFrame, i: int, bench: pd.Series, rs: float, f: dict):
+    """その日のアプリの点数（決算発表日までの日数の除外だけは、当時の予定日が分からないので入らない）。"""
+    import notify
+    import screen
+    e = screen.evaluate(g.iloc[max(0, i - 419):i + 1], bench)
+    if not e:
+        return None
+    return notify.long_score({**e, "rs": rs, "cs": {"C": f.get("C"), "A": f.get("A")}})
 
 
 def panel(c: dict) -> pd.DataFrame:
@@ -160,19 +249,22 @@ def trade(o, h, l, c, ma25, i: int, stop: float) -> tuple[float, int, str]:
     return (c[end] / e - 1) * 100, end - i, "time"
 
 
-def run_trades(p: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Series) -> list[dict]:
+def run_trades(p: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Series, rs: dict, fins: dict) -> list[dict]:
     """シグナルごとに売買をまねる。kind：B・A（参考）・S12・R200・RSL・PP（初動のサイン）"""
-    out = []
+    out, t_from = [], pd.Timestamp(FROM)
+    skipped = 0
     for code, g in p.groupby("Code", sort=False):
         if code not in stocks or len(g) < 260:
             continue
         g = g.set_index("Date")
         try:
-            f = brev.frame(g, volx=1.2)
+            f = brev.frame(g)
             fa = a_signals(g)
             fm = first_moves(g, bench_c)
         except Exception:
+            skipped += 1
             continue
+        rsc = rs.get(code, pd.Series(dtype=float))
         o, h, l, c = (g[k].to_numpy(float) for k in ("Open", "High", "Low", "Close"))
         ma25 = f["ma25"].to_numpy(float)
         dates = g.index
@@ -184,6 +276,8 @@ def run_trades(p: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Se
                 if i - last < GAP or i >= len(c) - 1:
                     continue
                 last = i
+                if dates[i] < t_from:
+                    continue
                 base_lo = lo_prev[i] if kind == "B" else lo15[i]
                 stop = max(c[i] * 0.92, base_lo * 0.99) if base_lo == base_lo else c[i] * 0.92
                 stop = min(stop, c[i] * 0.995)
@@ -193,10 +287,19 @@ def run_trades(p: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Se
                 bc = bench_c.reindex([d]).iloc[0] if d in bench_c.index else np.nan
                 bi = bench_c.index.get_indexer([d])[0]
                 b20 = (bench_c.iloc[min(bi + 20, len(bench_c) - 1)] / bc - 1) * 100 if bi >= 0 and bc == bc else np.nan
-                out.append({"kind": kind, "date": d, "ret": r, "held": held, "why": why, "r20": r20, "b20": b20,
-                            "volX": float(f["volX"].iloc[i]) if kind == "B" else np.nan,
-                            "above200": bool(c[i] > f["ma200"].iloc[i]) if f["ma200"].iloc[i] == f["ma200"].iloc[i] else False,
-                            "mkt": bool(bench_up.get(d, False))})
+                bh = np.nan                          # 同じ日に買って同じ日に売った TOPIX 連動ETF
+                xi = bench_c.index.get_indexer([dates[i + held]])[0]
+                if bi >= 0 and xi >= 0:
+                    bh = (bench_c.iloc[xi] / bc - 1) * 100
+                fu = fund_at(fins.get(code), d)
+                rk = float(rsc.get(d, np.nan))
+                row = {"kind": kind, "code": code, "date": d, "ret": r, "held": held, "why": why, "r20": r20, "b20": b20,
+                       "ex": r - bh, "rs": rk, "mkt": bool(bench_up.get(d, False)),
+                       "good": bool((fu.get("qEpsYoY") or 0) > 0 or fu.get("npNote") == "黒字転換"), "hasFund": bool(fu)}
+                row["score"] = app_score(g, i, bench_c, rk, fu) if kind == "A" and rk >= 70 else None
+                out.append(row)
+    if skipped:
+        log(f"計算できず飛ばした銘柄：{skipped}")
     return out
 
 
@@ -213,37 +316,42 @@ def stats(t: pd.DataFrame) -> dict | None:
             "r20": rd(t["r20"].mean(), 2), "b20": rd(t["b20"].mean(), 2)}
 
 
-def summarize(tr: list[dict], p_from: str, p_to: str) -> dict:
+SIGNS = [("B", "B 底打ち反転（出来高1.4倍）"), ("S12", "ステージ1→2（150日線の上抜け）"), ("R200", "200日線の回復"),
+         ("RSL", "RSラインの先行"), ("PP", "ポケットピボット（底から）"), ("A", "A 上昇トレンド中のブレイク")]
+
+
+def summarize(tr: list[dict], p_to: str) -> dict:
+    res = {"v": 2, "from": FROM, "to": p_to, "mid": MID, "updated": datetime.now(JST).isoformat(timespec="minutes"), "signs": []}
     t = pd.DataFrame(tr)
     if t.empty:
-        return {"from": p_from, "to": p_to, "variants": []}
-    t["year"] = pd.to_datetime(t["date"]).dt.year
-    B = t[t["kind"] == "B"]
-    B14 = B[B["volX"] >= 1.4]
-    variants = [
-        ("b14", "B 本命（出来高1.4倍以上）", B14),
-        ("b12", "B 出来高1.2倍以上（GPTの案）", B),
-        ("b14up", "B 本命＋地合いが上昇（TOPIXが200日線の上）", B14[B14["mkt"]]),
-        ("b14dn", "B 本命＋地合いが弱い（TOPIXが200日線の下）", B14[~B14["mkt"]]),
-        ("b14a200", "B 本命のうち、株価が200日線の上", B14[B14["above200"]]),
-        ("b14b200", "B 本命のうち、株価が200日線の下", B14[~B14["above200"]]),
-        ("s12", "初動：ステージ1→2（150日線の上抜け）", t[t["kind"] == "S12"]),
-        ("r200", "初動：200日線の回復", t[t["kind"] == "R200"]),
-        ("rsl", "初動：RSラインの先行", t[t["kind"] == "RSL"]),
-        ("pp", "初動：ポケットピボット（底から）", t[t["kind"] == "PP"]),
-        ("s12up", "初動：ステージ1→2＋地合いが上昇", t[(t["kind"] == "S12") & t["mkt"]]),
-        ("rslup", "初動：RSラインの先行＋地合いが上昇", t[(t["kind"] == "RSL") & t["mkt"]]),
-        ("a", "A 参考：上昇トレンド中のブレイク（RS条件なし）", t[t["kind"] == "A"]),
-    ]
-    out = []
-    for k, label, sub in variants:
-        s = stats(sub)
-        if s:
-            s.update(key=k, label=label,
-                     years=[{"y": int(y), "n": int(len(g)), "mean": round(float(g["ret"].mean()), 2),
-                             "win": round(float((g["ret"] > 0).mean() * 100))} for y, g in sub.groupby("year")])
-            out.append(s)
-    return {"from": p_from, "to": p_to, "updated": datetime.now(JST).isoformat(timespec="minutes"), "variants": out}
+        return res
+    t["year"] = t["date"].dt.year
+    rd = lambda x, d=2: None if pd.isna(x) else round(float(x), d)
+    for kind, label in SIGNS:
+        x = t[t["kind"] == kind]
+        if x.empty:
+            continue
+        rs, good = x["rs"] >= 70, x["good"]
+        rows = [("絞り込みなし", x), ("RS70以上", x[rs]), ("増益・黒字転換", x[good]), ("両方", x[rs & good]),
+                ("両方＋地合い上昇", x[rs & good & x["mkt"]])]
+        if kind == "A":
+            sc = pd.to_numeric(x["score"])
+            rows += [("アプリ45点以上", x[sc >= 45]), ("アプリ60点以上", x[sc >= 60])]
+        out = []
+        for name, sub in rows:
+            s = stats(sub) or {"n": 0}
+            if s["n"] >= 5:
+                h1, h2 = sub[sub["date"] < MID], sub[sub["date"] >= MID]
+                s.update(ex=rd(sub["ex"].mean()), h1=rd(h1["ret"].mean()), h2=rd(h2["ret"].mean()),
+                         years=[{"y": int(y), "n": int(len(g)), "mean": rd(g["ret"].mean()), "ex": rd(g["ex"].mean()),
+                                 "win": round(float((g["ret"] > 0).mean() * 100))} for y, g in sub.groupby("year")])
+            out.append({**s, "name": name})
+        res["signs"].append({"key": kind, "label": label, "rows": out,
+                             "fund": round(float(x["hasFund"].mean() * 100))})
+    w = t.sort_values("ret").drop_duplicates(["code", "date"]).head(8)
+    res["worst"] = [{"code": r.code, "date": f"{r.date:%Y-%m-%d}", "ret": rd(r.ret, 1), "held": int(r.held), "kind": r.kind}
+                    for r in w.itertuples()]
+    return res
 
 
 def main():
@@ -255,15 +363,20 @@ def main():
         update(c, today)
     finally:
         save_cache(c)
+    fins = update_fins(today)
     p = panel(c)
     log(f"株価：{p['Date'].min():%Y-%m-%d}〜{p['Date'].max():%Y-%m-%d}、{p['Code'].nunique()} 銘柄")
     b = p[p["Code"] == BENCH].set_index("Date")["Close"].astype(float)
     if b.empty:
         sys.exit("TOPIX連動ETF（1306）の株価がありません")
     bench_up = (b > b.rolling(200).mean())
-    tr = run_trades(p, c["stocks"], bench_up, b)
+    import notify
+    notify.DATA = CACHE                       # 今日の開示リスト（増資など）で過去の点数を変えないため、空の場所を見せる
+    notify.disc.cache_clear()
+    rs = rs_table(p, c["stocks"])
+    tr = run_trades(p, c["stocks"], bench_up, b, rs, fins)
     log(f"シグナル：のべ {len(tr)} 件")
-    res = summarize(tr, f"{p['Date'].min():%Y-%m-%d}", f"{p['Date'].max():%Y-%m-%d}")
+    res = summarize(tr, f"{p['Date'].max():%Y-%m-%d}")
     DATA.mkdir(exist_ok=True)
     (DATA / "backtest_b.enc.json").write_text(json.dumps(jq_crypto.encrypt(res, PASS)), encoding="utf-8")
     log("暗号化して保存しました（結果はアプリの「底打ち」タブで見られます）")
