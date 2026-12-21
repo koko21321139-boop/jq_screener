@@ -132,6 +132,7 @@ input[type=search]{width:100%;font:inherit;padding:9px 11px;border:1px solid var
   <nav class="tabs" role="tablist">
     <button class="tab" role="tab" data-tab="pass">通過<span class="n" id="n-pass"></span></button>
     <button class="tab" role="tab" data-tab="near">あと一歩<span class="n" id="n-near"></span></button>
+    <button class="tab" role="tab" data-tab="brev">底打ち<span class="n" id="n-brev"></span></button>
     <button class="tab" role="tab" data-tab="sector">業種</button>
     <button class="tab" role="tab" data-tab="oversold">売られすぎ</button>
     <button class="tab" role="tab" data-tab="market">地合い</button>
@@ -149,6 +150,7 @@ const store = {
 const state = { secPeriod: store.get('secPeriod', 'm1'), sector: null, tab: store.get('tab', 'pass'), filters: new Set(), sort: store.get('sort', 'rs'), q: '', limit: 60 };
 let stars = new Set(store.get('stars', []));
 let D = null, HIST = {}, EXCL = {}, DISC = { tob: {}, dilution: {} };
+let BBT = null;   // data/backtest_b.enc.json（scripts/jq_backtest_b.py が作る。暗号化）
 const norm = s => String(s ?? '').normalize('NFKC').toLowerCase();
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sgn = (v, d = 1, unit = '%') => v == null ? '—' : `<span class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${v.toFixed(d)}${unit}</span>`;
@@ -406,6 +408,50 @@ function oversoldView() {
     <p class="note">本命ルールは「投げ売り局面（全銘柄の15%以上が25日線から-10%以下）のときだけ、25日線から-10%以下の銘柄を買い、半分を10日線、残りを25日線に戻ったら売る。損切りは-8%（半分売った後も買値には引き上げない）」です。日本株の過去約3年の検証で、勝率84%・平均+7.5%、普段の地合いでも機能しました。ただし出番は年に数回で、同じ日に多くの銘柄が一斉にシグナルを出すため、数銘柄に分けて買います。平常時の個別の売られすぎ（50日線-20%以下など）は、同じ検証で優位性が確認できませんでした。手数料・上場廃止銘柄は検証に含まれていません。決算日・信用規制は別途確認してください。</p>`;
 }
 
+// B：底打ち反転・小ブレイク（scripts/brev.py）。A（トレンドテンプレート通過）とは別枠
+function bRow(i) {
+  const b = i.b, st = stars.has(i.code);
+  const tags = [b.stage === 'break' ? '<span class="pill hot">ブレイク</span>' : '<span class="pill">待機</span>',
+    b.to200 > 0 && b.to200 <= 10 && `<span class="pill warn">200日線まで+${b.to200.toFixed(0)}%</span>`,
+    i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
+    i.jq?.rev && `<span class="pill ${i.jq.rev.dir === 'up' ? 'ok' : 'warn'}">${i.jq.rev.dir === 'up' ? '上方修正' : '下方修正'} ${i.jq.rev.chg > 0 ? '+' : ''}${i.jq.rev.chg}%</span>`,
+    DISC.dilution?.[i.code] && '<span class="pill warn">⚠ 増資等の届出</span>',
+    (d => d != null && d >= 0 && d <= 14 && `<span class="pill warn">決算まで${d}日</span>`)(daysTo(i))].filter(Boolean).join('');
+  const room = v => v == null ? '—' : v > 0 ? `+${v.toFixed(0)}%` : '上にいる';
+  return `<div class="os-row"><div class="top"><span class="name">${esc(i.name)}</span><span class="code">${esc(i.code)}</span>
+      <span class="meta">${esc(i.sector)}</span>
+      <button class="star" data-star="${esc(i.code)}" aria-pressed="${st}" aria-label="ウォッチ">${st ? '★' : '☆'}</button></div>
+    <div class="os-nums"><span>株価<b>${yen(i.close)}</b></span><span>当日<b>${sgn(i.chg, 1)}</b></span>
+      <span>ピボット<b>${yen(b.pivot)}</b></span><span>${b.stage === 'break' ? 'ピボットから' : 'ピボットまで'}<b>${b.stage === 'break' ? sgn(b.over, 1) : '+' + b.toPivot.toFixed(1) + '%'}</b></span>
+      <span>値幅15日<b>${b.rng}%</b></span><span>前の15日<b>${b.rngPrev}%</b></span>
+      <span>出来高<b>${b.volX ?? '—'}倍</b></span><span>損切り目安<b>${yen(b.stop)}</b></span>
+      <span>200日線まで<b>${room(b.to200)}</b></span><span>52週高値まで<b>${room(b.toHi)}</b></span></div>
+    ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
+}
+function btView() {
+  if (!BBT?.variants?.length) return `<p class="note">10年バックテストは、Actionsの「バックテスト（B 底打ち反転・10年）」を動かすと、ここに表示されます。</p>`;
+  const row = x => `<article class="card"><div class="row1"><span class="name" style="max-width:none">${esc(x.label)}</span></div>
+    ${x.n < 5 ? `<div class="meta">件数が少ないため省略（${x.n}件）</div>` : `<div class="perf"><div>件数<b>${x.n.toLocaleString('ja-JP')}</b></div><div>勝率<b>${x.win}%</b></div>
+      <div>平均<b>${sgn(x.mean, 2)}</b></div><div>中央値<b>${sgn(x.median, 2)}</b></div>
+      <div>平均の勝ち<b>${sgn(x.avgWin)}</b></div><div>平均の負け<b>${sgn(x.avgLoss)}</b></div>
+      <div>最大の負け<b>${sgn(x.worst)}</b></div><div>損益比（PF）<b>${x.pf ?? '—'}</b></div>
+      <div>平均保有<b>${x.held}日</b></div><div>損切りで終了<b>${x.stopRate}%</b></div>
+      <div>20日後（ルールなし）<b>${sgn(x.r20, 2)}</b></div><div>同じ期間のTOPIX<b>${sgn(x.b20, 2)}</b></div></div>
+    <details><summary class="meta">年ごと</summary><table>${x.years.map(y => `<tr><td>${y.y}</td><td>${y.n}件</td><td>勝率${y.win}%</td><td>${sgn(y.mean, 2)}</td></tr>`).join('')}</table></details>`}</article>`;
+  return `<div class="sec">10年バックテスト（${BBT.from.replaceAll('-', '/')}〜${BBT.to.replaceAll('-', '/')}）</div>${BBT.variants.map(row).join('')}
+    <p class="note">シグナルの日の終値で買い、損切り（買値-8%ともみ合いの安値-1%の高い方）・25日線割れ（終値）・60営業日のどれかで売った成績です。上場廃止した銘柄も含みます。手数料・税金・約定のずれは含みません。同じ銘柄のシグナルは20営業日あけています。</p>`;
+}
+function bView() {
+  const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
+  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + btView();
+  brk.sort((a, b) => (b.b.volX ?? 0) - (a.b.volX ?? 0)); stp.sort((a, b) => a.b.toPivot - b.b.toPivot);
+  return `<div class="sec">今日のブレイク（${brk.length}）</div>${brk.map(bRow).join('') || '<div class="empty">ありません</div>'}
+    <div class="sec">待機：ピボットまで3%以内（${stp.length}）</div>${stp.slice(0, state.limit).map(bRow).join('') || '<div class="empty">ありません</div>'}
+    ${stp.length > state.limit ? `<button class="more" id="more">さらに表示（残り${stp.length - state.limit}）</button>` : ''}
+    <p class="note">B は、20%以上下げたあと底を固めた銘柄が、15日間の小さなもみ合い（安値の切り上げ・値幅18%以内で縮小・出来高の減少・10日線上向き・25日線の上）を、出来高1.4倍以上で上抜けたものです。まだ長期の上昇トレンドではないので、ミネルヴィニのやり方では「買わない場所」にあたります。上に200日線や過去の高値帯（戻り売り）が近い銘柄は伸びにくいので、「200日線まで」「52週高値まで」の余地を確認してください。</p>
+    ${btView()}`;
+}
+
 function secRank(name) {
   const x = (D.sectors || []).find(s => s.name === name);
   return x?.rank ? `（${x.rank}位）` : '';
@@ -509,6 +555,7 @@ function render() {
   if (!D) return;
   const pass = D.items.filter(i => i.ttPass === 8), near = D.items.filter(i => i.ttPass === 7);
   $('#n-pass').textContent = pass.length; $('#n-near').textContent = near.length;
+  $('#n-brev').textContent = D.items.filter(i => i.b).length;
   const ms = D.market?.state || '不明';
   $('#sub').innerHTML = `${D.asof.replaceAll('-', '/')} 終値・${D.count}銘柄　地合い <span class="mkt ${ms === '上昇トレンド' ? 'good' : ms.startsWith('注意') ? 'warn' : 'bad'}">${esc(ms)}</span>`;
   if (state.tab === 'pass') m.innerHTML = sigBanner() + top3(pass) + list(pass);
@@ -516,6 +563,7 @@ function render() {
   else if (state.tab === 'market') m.innerHTML = marketView();
   else if (state.tab === 'sector') m.innerHTML = sectorView();
   else if (state.tab === 'oversold') m.innerHTML = oversoldView();
+  else if (state.tab === 'brev') m.innerHTML = bView();
   else {
     // 入力欄は作り直さず、結果だけ書き換える（作り直すと日本語入力の変換やキーボードが切れるため）
     m.innerHTML = `<input type="search" id="q" placeholder="銘柄名・コード" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><div id="hits"></div>`;
@@ -583,6 +631,7 @@ async function boot() {
     catch (e) { return askPass('合言葉が違うようです。もう一度入れてください。'); }
     try { const g = await fetch('data/market_signal.json', { cache: 'no-cache' }); SIG = g.ok ? await g.json() : null; } catch { SIG = null; }
     try { const g = await fetch('data/backtest_oversold.json', { cache: 'no-cache' }); OSBT = g.ok ? await g.json() : null; } catch { OSBT = null; }
+    try { const g = await fetch('data/backtest_b.enc.json', { cache: 'no-cache' }); BBT = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { BBT = null; }
     try { const x = await fetch('data/exclude.json', { cache: 'no-cache' }); EXCL = x.ok ? await x.json() : {}; } catch { EXCL = {}; }
     try { const x = await fetch('data/disclosures.json', { cache: 'no-cache' }); const j = x.ok ? await x.json() : null; DISC = { tob: j?.tob || {}, dilution: j?.dilution || {} }; } catch { DISC = { tob: {}, dilution: {} }; }
     D.items = D.items.filter(i => !EXCL[i.code] && !DISC.tob[i.code]);   // TOBなどで除外した銘柄を外す（手動：exclude.json／自動：EDINETの公開買付け）
