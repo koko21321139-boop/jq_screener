@@ -1,0 +1,42 @@
+name: 場中のブレイク通知（J-Quants）
+
+on:
+  schedule:
+    - cron: '7,22,37,52 0-6 * * 1-5'   # 平日 9:07〜15:52（日本時間）に15分おき。株価は約20分遅れ
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: jq-intraday
+
+jobs:
+  intraday:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install yfinance pandas cryptography
+      # 通知した記録（暗号化）は Actions のキャッシュにだけ置く（15分ごとにコミットしないため）
+      - name: 今日の通知の記録を戻す
+        uses: actions/cache/restore@v4
+        with:
+          path: .jqintra
+          key: jqintra-${{ github.run_id }}
+          restore-keys: jqintra-
+      - name: ピボット超え＋出来高増を確認して通知
+        run: python scripts/jq_intraday.py
+        env:
+          JQ_PASS: ${{ secrets.JQ_PASS }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NOTIFY_FLAG: "🔒JQ"
+          APP_URL: https://koko21321139-boop.github.io/jq_screener/
+      - name: 通知の記録を保存
+        if: hashFiles('.jqintra/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .jqintra
+          key: jqintra-${{ github.run_id }}
