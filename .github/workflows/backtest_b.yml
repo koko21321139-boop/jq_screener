@@ -1,0 +1,51 @@
+name: バックテスト（B 底打ち反転・10年）
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: jq-backtest-b
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300              # 初回は約10年分の株価を取るので長い（途中で止まっても、取れた分は次回に使う）
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pandas numpy cryptography
+      - name: 前回までの取得データを戻す
+        uses: actions/cache/restore@v4
+        with:
+          path: .jqbt
+          key: jqbt-${{ github.run_id }}
+          restore-keys: jqbt-
+      - name: 10年分の株価で B を検証し、暗号化して保存
+        run: python scripts/jq_backtest_b.py
+        env:
+          JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
+          JQ_PASS: ${{ secrets.JQ_PASS }}
+      - name: 取得データをキャッシュに保存
+        if: always() && hashFiles('.jqbt/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .jqbt
+          key: jqbt-${{ github.run_id }}
+      - name: 結果（暗号化）を保存
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/backtest_b.enc.json
+          git diff --cached --quiet && echo "変更なし" && exit 0
+          git commit -m "B のバックテスト結果"
+          git reset --hard HEAD
+          for i in 1 2 3; do
+            git pull --rebase -X theirs && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep 10
+          done
+          exit 1
