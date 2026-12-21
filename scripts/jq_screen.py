@@ -203,7 +203,21 @@ def main():
 
     # 仕上げ：C・A を J-Quants の計算に置き換え（年間の伸びは分割の影響がない純利益で）、予想修正などを足す
     sj = json.loads((WORK / "screen.json").read_text(encoding="utf-8"))
+    import brev
     for it in sj.get("items", []):
+        df = prices.get(f"{it['code']}.T")
+        if df is not None and it.get("ttPass", 0) < 8:   # B：底打ち反転（A＝トレンドテンプレート通過とは別枠）
+            try:
+                b = brev.today(df)
+            except Exception as ex:
+                b = None
+                log("  B の判定ができない銘柄がありました", type(ex).__name__)
+            if b:
+                it["b"] = b
+                if "cs" not in it:                    # B だけの銘柄にも業績の補足と決算日を付ける
+                    r = calc(it["code"])
+                    it["jq"] = {k: r.get(k) for k in ("rev", "fcNpYoY", "fcFY", "period", "lastDisc", "npNote")}
+                    it["fund"] = {"nextEarnings": nxt.get(it["code"])}
         if "cs" not in it:
             continue
         r = calc(it["code"])
@@ -216,7 +230,8 @@ def main():
     (WORK / "screen.json").write_text(json.dumps(sj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     seal_work()
     n = sum(1 for i in sj.get("items", []) if i.get("ttPass") == 8)
-    log(f"暗号化して保存しました（{sj.get('asof')}、{len(sj.get('items', []))} 銘柄、通過 {n}）")
+    nb = sum(1 for i in sj.get("items", []) if i.get("b"))
+    log(f"暗号化して保存しました（{sj.get('asof')}、{len(sj.get('items', []))} 銘柄、通過 {n}、B {nb}）")
 
 
 if __name__ == "__main__":
