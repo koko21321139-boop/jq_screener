@@ -73,3 +73,9 @@ def code4(c) -> str:
     """J-Quants の5桁コード（末尾0）→ アプリで使う4桁。"""
     c = str(c or "").strip()
     return c[:4] if len(c) == 5 else c
+
+
+def is_common(c) -> bool:
+    """普通株（5桁コードの末尾が0）か。優先株など（例：25935）は4桁にすると普通株（25930）と重なるので使わない。"""
+    c = str(c or "").strip()
+    return len(c) != 5 or c.endswith("0")

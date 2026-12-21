@@ -32,7 +32,7 @@ import brev
 import jq_api
 import jq_crypto
 import jq_fins
-from jq_api import code4, log
+from jq_api import code4, is_common, log
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -66,7 +66,8 @@ def save_cache(c: dict):
 
 
 def day_frame(rows: list[dict]) -> pd.DataFrame:
-    df = pd.DataFrame([{"Code": code4(r.get("Code")), **{v: r.get(k) for k, v in FIELDS.items()}} for r in rows])
+    df = pd.DataFrame([{"Code": code4(r.get("Code")), **{v: r.get(k) for k, v in FIELDS.items()}}
+                       for r in rows if is_common(r.get("Code"))])
     for k in FIELDS.values():
         df[k] = pd.to_numeric(df[k], errors="coerce").astype("float32")
     return df.dropna(subset=["Close"])
@@ -86,7 +87,7 @@ def update(c: dict, today: date):
             if newest and d > newest:                 # 前回の取得より後の株式分割 → 古い株価をあとで調整し直す
                 for r in rows:
                     f = jq_api.num(r.get("AdjFactor"))
-                    if f and f != 1:
+                    if f and f != 1 and is_common(r.get("Code")):
                         split[code4(r.get("Code"))] = split.get(code4(r.get("Code")), 1.0) * f
         elif d < (today - timedelta(days=7)).isoformat():
             c["days"][d] = None      # 休日は None（次回また取りにいかない）。直近7日はまだ出ていないだけかもしれないので記録しない
@@ -108,11 +109,11 @@ def update(c: dict, today: date):
             if d < start.isoformat() or d in c.get("masters", set()):
                 continue
             for x in jq_api.get("/equities/master", {"date": d}):
-                if x.get("S33") not in (None, "", "9999"):
+                if x.get("S33") not in (None, "", "9999") and is_common(x.get("Code")):
                     c["stocks"].add(code4(x["Code"]))
             c.setdefault("masters", set()).add(d)
     for x in jq_api.get("/equities/master"):
-        if x.get("S33") not in (None, "", "9999"):
+        if x.get("S33") not in (None, "", "9999") and is_common(x.get("Code")):
             c["stocks"].add(code4(x["Code"]))
     save_cache(c)
 
@@ -191,6 +192,11 @@ def panel(c: dict) -> pd.DataFrame:
         if df is not None and len(df):
             parts.append(df.assign(Date=pd.Timestamp(d)))
     p = pd.concat(parts, ignore_index=True)
+    # 以前の版の取得データには、優先株などが普通株と同じ4桁コードで混ざっている。見分けられないので、その会社ごと除く
+    mixed = set(p.loc[p.duplicated(["Code", "Date"]), "Code"])
+    if mixed:
+        log(f"優先株などと混ざっていて除いた銘柄：{len(mixed)}")
+        p = p[~p["Code"].isin(mixed)]
     return p.sort_values(["Code", "Date"]).reset_index(drop=True)
 
 
@@ -249,57 +255,67 @@ def trade(o, h, l, c, ma25, i: int, stop: float) -> tuple[float, int, str]:
     return (c[end] / e - 1) * 100, end - i, "time"
 
 
-def run_trades(p: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Series, rs: dict, fins: dict) -> list[dict]:
-    """シグナルごとに売買をまねる。kind：B・A（参考）・S12・R200・RSL・PP（初動のサイン）"""
+def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Series, rs: dict, fins: dict) -> list[dict]:
+    """1銘柄ぶんのシグナルと売買。kind：B・A・S12・R200・RSL・PP"""
     out, t_from = [], pd.Timestamp(FROM)
-    skipped = 0
+    if code not in stocks or len(g) < 260:
+        return []
+    g = g.set_index("Date")
+    f = brev.frame(g)
+    fa = a_signals(g)
+    fm = first_moves(g, bench_c)
+    rsc = rs.get(code, pd.Series(dtype=float))
+    o, h, l, c = (g[k].to_numpy(float) for k in ("Open", "High", "Low", "Close"))
+    ma25 = f["ma25"].to_numpy(float)
+    dates = g.index
+    lo_prev = f["lo"].shift(1).to_numpy(float)
+    lo15 = g["Low"].astype(float).rolling(15).min().shift(1).to_numpy(float)
+    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), *fm.items()):
+        last = -10 ** 9
+        for i in np.flatnonzero(sig):
+            if i - last < GAP or i >= len(c) - 1:
+                continue
+            last = i
+            if dates[i] < t_from:
+                continue
+            base_lo = lo_prev[i] if kind == "B" else lo15[i]
+            stop = max(c[i] * 0.92, base_lo * 0.99) if base_lo == base_lo else c[i] * 0.92
+            stop = min(stop, c[i] * 0.995)
+            r, held, why = trade(o, h, l, c, ma25, i, stop)
+            d = dates[i]
+            r20 = (c[min(i + 20, len(c) - 1)] / c[i] - 1) * 100
+            bc = bench_c.reindex([d]).iloc[0] if d in bench_c.index else np.nan
+            bi = bench_c.index.get_indexer([d])[0]
+            b20 = (bench_c.iloc[min(bi + 20, len(bench_c) - 1)] / bc - 1) * 100 if bi >= 0 and bc == bc else np.nan
+            bh = np.nan                          # 同じ日に買って同じ日に売った TOPIX 連動ETF
+            xi = bench_c.index.get_indexer([dates[i + held]])[0]
+            if bi >= 0 and xi >= 0:
+                bh = (bench_c.iloc[xi] / bc - 1) * 100
+            fu = fund_at(fins.get(code), d)
+            rk = float(rsc.get(d, np.nan))
+            row = {"kind": kind, "code": code, "date": d, "ret": r, "held": held, "why": why, "r20": r20, "b20": b20,
+                   "ex": r - bh, "rs": rk, "mkt": bool(bench_up.get(d, False)),
+                   "good": bool((fu.get("qEpsYoY") or 0) > 0 or fu.get("npNote") == "黒字転換"), "hasFund": bool(fu)}
+            row["score"] = app_score(g, i, bench_c, rk, fu) if kind == "A" and rk >= 70 else None
+            out.append(row)
+    return out
+
+
+def run_trades(p: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Series, rs: dict, fins: dict) -> list[dict]:
+    out, errs, n = [], {}, 0
     for code, g in p.groupby("Code", sort=False):
-        if code not in stocks or len(g) < 260:
-            continue
-        g = g.set_index("Date")
+        n += 1
         try:
-            f = brev.frame(g)
-            fa = a_signals(g)
-            fm = first_moves(g, bench_c)
-        except Exception:
-            skipped += 1
-            continue
-        rsc = rs.get(code, pd.Series(dtype=float))
-        o, h, l, c = (g[k].to_numpy(float) for k in ("Open", "High", "Low", "Close"))
-        ma25 = f["ma25"].to_numpy(float)
-        dates = g.index
-        lo_prev = f["lo"].shift(1).to_numpy(float)
-        lo15 = g["Low"].astype(float).rolling(15).min().shift(1).to_numpy(float)
-        for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), *fm.items()):
-            last = -10 ** 9
-            for i in np.flatnonzero(sig):
-                if i - last < GAP or i >= len(c) - 1:
-                    continue
-                last = i
-                if dates[i] < t_from:
-                    continue
-                base_lo = lo_prev[i] if kind == "B" else lo15[i]
-                stop = max(c[i] * 0.92, base_lo * 0.99) if base_lo == base_lo else c[i] * 0.92
-                stop = min(stop, c[i] * 0.995)
-                r, held, why = trade(o, h, l, c, ma25, i, stop)
-                d = dates[i]
-                r20 = (c[min(i + 20, len(c) - 1)] / c[i] - 1) * 100
-                bc = bench_c.reindex([d]).iloc[0] if d in bench_c.index else np.nan
-                bi = bench_c.index.get_indexer([d])[0]
-                b20 = (bench_c.iloc[min(bi + 20, len(bench_c) - 1)] / bc - 1) * 100 if bi >= 0 and bc == bc else np.nan
-                bh = np.nan                          # 同じ日に買って同じ日に売った TOPIX 連動ETF
-                xi = bench_c.index.get_indexer([dates[i + held]])[0]
-                if bi >= 0 and xi >= 0:
-                    bh = (bench_c.iloc[xi] / bc - 1) * 100
-                fu = fund_at(fins.get(code), d)
-                rk = float(rsc.get(d, np.nan))
-                row = {"kind": kind, "code": code, "date": d, "ret": r, "held": held, "why": why, "r20": r20, "b20": b20,
-                       "ex": r - bh, "rs": rk, "mkt": bool(bench_up.get(d, False)),
-                       "good": bool((fu.get("qEpsYoY") or 0) > 0 or fu.get("npNote") == "黒字転換"), "hasFund": bool(fu)}
-                row["score"] = app_score(g, i, bench_c, rk, fu) if kind == "A" and rk >= 70 else None
-                out.append(row)
-    if skipped:
-        log(f"計算できず飛ばした銘柄：{skipped}")
+            out += one_stock(code, g, stocks, bench_up, bench_c, rs, fins)
+        except Exception as ex:                       # 1銘柄の想定外で全体を止めない（多ければ下で止める）
+            k = type(ex).__name__
+            errs[k] = errs.get(k, 0) + 1
+        if n % 1000 == 0:
+            log(f"  計算 {n} 銘柄")
+    if errs:
+        log(f"計算できず飛ばした銘柄：{errs}")
+        if sum(errs.values()) > n * 0.02:
+            sys.exit("飛ばした銘柄が多すぎるため、結果を保存せずに止めます")
     return out
 
 

@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jq_api
 import jq_crypto
 import jq_fins
-from jq_api import code4, log
+from jq_api import code4, is_common, log
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -69,10 +69,16 @@ def seal_work():
 
 
 # ---------------- 銘柄一覧 ----------------
+PREF: set = set()      # 優先株なども上場している会社の4桁コード
+
+
 def universe_from_master(today: date) -> dict:
     rows = jq_api.get("/equities/master", {"date": today.isoformat()}) or jq_api.get("/equities/master")
     stocks = {}
     for x in rows:
+        if not is_common(x.get("Code")):              # 優先株など：普通株と4桁コードが重なるので除く
+            PREF.add(code4(x["Code"]))
+            continue
         mk = x.get("MktNm")
         if mk not in MARKETS or x.get("S33") in (None, "", "9999"):
             continue
@@ -102,7 +108,7 @@ def save_bars(df: pd.DataFrame):
 
 def to_frame(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame([{"Date": r.get("Date"), "Code": code4(r.get("Code")), **{k: r.get(k) for k in FIELDS}}
-                       for r in rows])
+                       for r in rows if is_common(r.get("Code"))])
     if df.empty:
         return pd.DataFrame(columns=["Date", "Code", *FIELDS])
     for k in FIELDS:
@@ -120,6 +126,8 @@ def update_bars(bars: pd.DataFrame, today: date) -> pd.DataFrame:
     for k, d in enumerate(days):
         rows = jq_api.get("/equities/bars/daily", {"date": d.isoformat()})
         for r in rows:
+            if not is_common(r.get("Code")):
+                continue
             if str(r.get("AdjFactor") or "1") not in ("1", "1.0") or r.get("ExRT"):
                 resplit.add(code4(r.get("Code")))     # 分割など：その銘柄は過去分を調整後の値で取り直す
         if rows:
@@ -128,12 +136,18 @@ def update_bars(bars: pd.DataFrame, today: date) -> pd.DataFrame:
             log(f"  {k + 1}/{len(days)}日")
     if new:
         bars = pd.concat([bars, *new], ignore_index=True)
+    done = CACHE / "pref_fixed.txt"                   # 以前の版で優先株の株価が混ざった銘柄を、1回だけ取り直す
+    if last and PREF and not done.exists():
+        log(f"優先株などと混ざっていた可能性のある銘柄 {len(PREF)} を取り直します")
+        resplit |= PREF
     if last and resplit:
         log(f"分割などで過去の株価を取り直す銘柄 {len(resplit)}")
         for c in sorted(resplit):
-            rows = jq_api.get("/equities/bars/daily", {"code": c, "from": (today - timedelta(days=PRICE_DAYS)).isoformat()})
+            rows = jq_api.get("/equities/bars/daily", {"code": f"{c}0", "from": (today - timedelta(days=PRICE_DAYS)).isoformat()})
             if rows:
                 bars = pd.concat([bars[bars["Code"] != c], to_frame(rows)], ignore_index=True)
+    CACHE.mkdir(exist_ok=True)
+    done.write_text("ok")
     bars = bars.drop_duplicates(["Date", "Code"], keep="last")
     keep_from = (today - timedelta(days=PRICE_DAYS + 30)).isoformat()
     return bars[bars["Date"] >= keep_from].sort_values(["Code", "Date"]).reset_index(drop=True)
