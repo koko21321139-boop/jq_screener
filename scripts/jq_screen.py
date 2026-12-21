@@ -208,7 +208,7 @@ def main():
             continue
         r = calc(it["code"])
         it["cs"]["C"], it["cs"]["A"] = r.get("C"), r.get("A")
-        it["jq"] = {k: r.get(k) for k in ("rev", "fcNpYoY", "fcFY", "period", "lastDisc")}
+        it["jq"] = {k: r.get(k) for k in ("rev", "fcNpYoY", "fcFY", "period", "lastDisc", "npNote")}
     sj["source"] = "J-Quants"
     (WORK / "screen.json").write_text(json.dumps(sj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     seal_work()

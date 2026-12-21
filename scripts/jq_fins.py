@@ -128,6 +128,17 @@ def compute(recs: list[dict], today: date) -> dict | None:
     for k, o in (("epsYoYs", "accelEps"), ("revYoYs", "accelRev")):
         g = out[k]
         out[o] = None if len(g) < 2 else bool(g[-1] > g[-2] and g[-1] > 0)
+    # 赤字・黒字転換（伸び率が出せないときの説明。直近の四半期の純利益で判定）
+    fy, n = quarters[-1]
+    cur = single(fy, n, "NP")
+    pf = prev_fy(fy)
+    old = single(pf, n, "NP") if pf else None
+    out["npNote"] = None
+    if cur is not None:
+        if cur <= 0:
+            out["npNote"] = "赤字縮小" if old is not None and old < 0 and cur > old else "赤字"
+        elif old is not None and old <= 0:
+            out["npNote"] = "黒字転換"
     # 通期
     fyr = [st[(fy, 4)] for fy in fys if (fy, 4) in st]
     out["epsAnnual"] = [[r["CurFYEn"][:7], num(r.get("EPS"))] for r in fyr][-4:]
