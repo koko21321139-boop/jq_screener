@@ -209,6 +209,9 @@ def main():
         r = calc(it["code"])
         it["cs"]["C"], it["cs"]["A"] = r.get("C"), r.get("A")
         it["jq"] = {k: r.get(k) for k in ("rev", "fcNpYoY", "fcFY", "period", "lastDisc", "npNote")}
+        df = prices.get(f"{it['code']}.T")
+        if df is not None:                            # 場中のブレイク通知（jq_intraday.py）で出来高のペースを見るため
+            it["vol50"] = round(float(df["Volume"].iloc[-50:].mean()))
     sj["source"] = "J-Quants"
     (WORK / "screen.json").write_text(json.dumps(sj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     seal_work()
