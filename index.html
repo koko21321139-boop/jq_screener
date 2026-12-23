@@ -137,6 +137,7 @@ input[type=search]{width:100%;font:inherit;padding:9px 11px;border:1px solid var
     <button class="tab" role="tab" data-tab="pass">通過<span class="n" id="n-pass"></span></button>
     <button class="tab" role="tab" data-tab="near">あと一歩<span class="n" id="n-near"></span></button>
     <button class="tab" role="tab" data-tab="brev">底打ち<span class="n" id="n-brev"></span></button>
+    <button class="tab" role="tab" data-tab="cup">カップ<span class="n" id="n-cup"></span></button>
     <button class="tab" role="tab" data-tab="sector">業種</button>
     <button class="tab" role="tab" data-tab="oversold">売られすぎ</button>
     <button class="tab" role="tab" data-tab="market">地合い</button>
@@ -160,7 +161,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const sgn = (v, d = 1, unit = '%') => v == null ? '—' : `<span class="${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+' : ''}${v.toFixed(d)}${unit}</span>`;
 
 const FILTERS = [
-  ['vcp', 'VCP候補', i => i.vcp], ['bo', 'ブレイク', i => i.breakout],
+  ['vcp', 'VCP候補', i => i.vcp], ['cup', 'カップ', i => i.cup], ['bo', 'ブレイク', i => i.breakout],
   ['form', '買いの形', i => i.vcp || i.tight || i.pocket || i.breakout], ['rsl', 'RSライン高値', i => i.rsLineHigh],
   ['safe', '伸びすぎ・決算前を除く', i => !i.extended && !((d => d != null && d <= 14)(daysTo(i)))], ['new', '新規通過', i => i.ttPass === 8 && (Object.keys(HIST).length > 1 ? streak(i.code) === 1 : i.new)],
   ['hi', '高値圏 5%以内', i => i.fromHigh >= -5], ['cs', 'CAN-SLIM 5文字以上', i => csCount(i) >= 5],
@@ -440,11 +441,11 @@ function btView() {
   const card = g => `<article class="card"><div class="row1"><span class="name" style="max-width:none">${esc(g.label)}</span></div>
     <table class="bt"><tr><th>条件</th><th>件数</th><th>勝率</th><th>平均</th><th>PF</th><th>対TOPIX</th></tr>${g.rows.map(row).join('')}</table>
     <details><summary class="meta">前半・後半と年ごと</summary>
-      <table class="bt"><tr><th>条件</th><th>前半</th><th>後半</th><th>最大の負け</th></tr>${g.rows.filter(x => x.n >= 5).map(x => `<tr><th scope="row">${esc(x.name)}</th><td>${sgn(x.h1, 2)}</td><td>${sgn(x.h2, 2)}</td><td>${sgn(x.worst)}</td></tr>`).join('')}</table>
+      <table class="bt"><tr><th>条件</th><th>前半</th><th>後半</th><th>平均の負け</th><th>最大の負け</th></tr>${g.rows.filter(x => x.n >= 5).map(x => `<tr><th scope="row">${esc(x.name)}</th><td>${sgn(x.h1, 2)}</td><td>${sgn(x.h2, 2)}</td><td>${sgn(x.avgLoss)}</td><td>${sgn(x.worst)}</td></tr>`).join('')}</table>
       ${(x => x?.years ? `<p class="meta">「${esc(x.name)}」の年ごと</p><table class="bt"><tr><th>年</th><th>件数</th><th>勝率</th><th>平均</th><th>対TOPIX</th></tr>${x.years.map(y => `<tr><th scope="row">${y.y}</th><td>${y.n}</td><td>${y.win}%</td><td>${sgn(y.mean, 2)}</td><td>${sgn(y.ex, 2)}</td></tr>`).join('')}</table>` : '')(g.rows.find(x => x.name === (g.key === 'A' ? 'アプリ45点以上' : '両方')))}</details></article>`;
   return `<div class="sec">初動のバックテスト（${d(BBT.from)}〜${d(BBT.to)}）</div>${BBT.signs.map(card).join('')}
     ${BBT.worst?.length ? `<details class="card"><summary class="meta">大きく負けた取引（確認用）</summary><table class="bt"><tr><th>銘柄</th><th>買った日</th><th>損益</th><th>保有</th></tr>${BBT.worst.map(w => `<tr><th scope="row">${esc(w.code)}</th><td>${d(w.date)}</td><td>${sgn(w.ret)}</td><td>${w.held}日</td></tr>`).join('')}</table></details>` : ''}
-    <p class="note">PFは「勝ちの合計÷負けの合計」で、1を超えると利益です。対TOPIXは、同じ日に買って同じ日に売ったTOPIX連動ETFとの差です。RSは売買代金1億円以上の銘柄の中での順位、業績は買う前日までに発表された決算だけで判定しています。シグナルの日の終値で買い、損切り（買値-8%ともみ合いの安値-1%の高い方）・25日線割れ（終値）・60営業日のどれかで売った成績です。上場廃止した銘柄も含みます。手数料・税金・約定のずれは含みません。前半・後半の境目は${d(BBT.mid)}です。</p>`;
+    <p class="note">PFは「勝ちの合計÷負けの合計」で、1を超えると利益です。対TOPIXは、同じ日に買って同じ日に売ったTOPIX連動ETFとの差です。RSは売買代金1億円以上の銘柄の中での順位、業績は買う前日までに発表された決算だけで判定しています。シグナルの日の終値で買い、損切り（買値-8%と、もみ合いやハンドルの安値-1%の高い方）・25日線割れ（終値）・60営業日のどれかで売った成績です。上場廃止した銘柄も含みます。手数料・税金・約定のずれは含みません。前半・後半の境目は${d(BBT.mid)}です。</p>`;
 }
 function bView() {
   const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
@@ -457,6 +458,32 @@ function bView() {
     ${btView()}`;
 }
 
+// カップウィズハンドル（scripts/cup.py）
+function cupRow(i) {
+  const k = i.cup, st = stars.has(i.code), d = daysTo(i);
+  const tags = [i.ttPass === 8 && '<span class="pill ok">トレンド通過</span>', i.rs < 70 && '<span class="pill warn">RS70未満（通知なし）</span>',
+    i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
+    i.jq?.rev && `<span class="pill ${i.jq.rev.dir === 'up' ? 'ok' : 'warn'}">${i.jq.rev.dir === 'up' ? '上方修正' : '下方修正'} ${i.jq.rev.chg > 0 ? '+' : ''}${i.jq.rev.chg}%</span>`,
+    DISC.dilution?.[i.code] && '<span class="pill warn">⚠ 増資等の届出</span>',
+    d != null && d >= 0 && d <= 14 && `<span class="pill warn">決算まで${d}日</span>`].filter(Boolean).join('');
+  return `<div class="os-row"><div class="top"><span class="name">${esc(i.name)}</span><span class="code">${esc(i.code)}</span>
+      <span class="meta">${esc(i.sector)}</span>
+      <button class="star" data-star="${esc(i.code)}" aria-pressed="${st}" aria-label="ウォッチ">${st ? '★' : '☆'}</button></div>
+    <div class="os-nums"><span>株価<b>${yen(i.close)}</b></span><span>RS<b>${i.rs ?? '—'}</b></span>
+      <span>買い場<b>${yen(k.pivot)}</b></span><span>${k.stage === 'break' ? '買い場から' : '買い場まで'}<b>${sgn(k.stage === 'break' ? (i.close / k.pivot - 1) * 100 : k.toPivot, 1)}</b></span>
+      <span>損切り目安<b>${yen(k.stop)}</b></span><span>出来高<b>${k.volX}倍</b></span>
+      <span>カップ<b>${k.weeks}週・深さ${k.depth}%</b></span><span>ハンドル<b>${k.hDays}日・-${k.hDrop}%</b></span></div>
+    ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
+}
+function cupView() {
+  if (!D.cupOn) return '<div class="empty">カップの判定は、次回のスクリーニングから表示されます</div>';
+  const all = D.items.filter(i => i.cup && !DISC.tob?.[i.code]).sort((a, b) => (b.rs ?? 0) - (a.rs ?? 0));
+  const brk = all.filter(i => i.cup.stage === 'break'), hd = all.filter(i => i.cup.stage === 'handle');
+  return `<div class="sec">今日ハンドルを上抜け（${brk.length}）</div>${brk.map(cupRow).join('') || '<div class="empty">ありません</div>'}
+    <div class="sec">ハンドル形成中：上抜けを待つ（${hd.length}）</div>${hd.map(cupRow).join('') || '<div class="empty">ありません</div>'}
+    <p class="note">30%以上上げたあと、7〜50週・深さ12〜33%の丸いカップを作って前の高値の近くまで戻り、5〜25日の小さな下げ（ハンドル、12%以内・出来高は減少）を作っている銘柄です。買い場はハンドルの高値で、終値で出来高1.4倍以上を伴って超えたら「上抜け」です。RS70以上だけを通知します。形の判定は機械的なので、買う前にチャートを見て確認してください。過去の成績は「底打ち」タブの下にあります。</p>`;
+}
+
 function secRank(name) {
   const x = (D.sectors || []).find(s => s.name === name);
   return x?.rank ? `（${x.rank}位）` : '';
@@ -466,7 +493,7 @@ function card(i) {
   const st = stars.has(i.code), s = i.ttPass === 8 ? streak(i.code) : 0;
   const isNew = Object.keys(HIST).length > 1 ? s === 1 : i.new;
   const tags = [isNew && '<span class="pill hot">新規通過</span>', i.breakout && '<span class="pill hot">ブレイク</span>',
-    i.vcp && '<span class="pill ok">VCP候補</span>', i.tight && '<span class="pill ok">3週タイト</span>',
+    i.vcp && '<span class="pill ok">VCP候補</span>', i.cup && '<span class="pill ok">カップ＋ハンドル</span>', i.tight && '<span class="pill ok">3週タイト</span>',
     i.pocket && '<span class="pill ok">ポケットピボット</span>',
     i.rsLead ? '<span class="pill ok">RSライン先行</span>' : i.rsLineHigh && '<span class="pill">RSライン高値</span>',
     i.newHigh && '<span class="pill">52週高値</span>', i.fund?.accelEps && '<span class="pill ok">EPS加速</span>',
@@ -561,6 +588,7 @@ function render() {
   const pass = D.items.filter(i => i.ttPass === 8), near = D.items.filter(i => i.ttPass === 7);
   $('#n-pass').textContent = pass.length; $('#n-near').textContent = near.length;
   $('#n-brev').textContent = D.items.filter(i => i.b).length;
+  $('#n-cup').textContent = D.items.filter(i => i.cup).length;
   const ms = D.market?.state || '不明';
   $('#sub').innerHTML = `${D.asof.replaceAll('-', '/')} 終値・${D.count}銘柄　地合い <span class="mkt ${ms === '上昇トレンド' ? 'good' : ms.startsWith('注意') ? 'warn' : 'bad'}">${esc(ms)}</span>`;
   if (state.tab === 'pass') m.innerHTML = sigBanner() + top3(pass) + list(pass);
@@ -569,6 +597,7 @@ function render() {
   else if (state.tab === 'sector') m.innerHTML = sectorView();
   else if (state.tab === 'oversold') m.innerHTML = oversoldView();
   else if (state.tab === 'brev') m.innerHTML = bView();
+  else if (state.tab === 'cup') m.innerHTML = cupView();
   else {
     // 入力欄は作り直さず、結果だけ書き換える（作り直すと日本語入力の変換やキーボードが切れるため）
     m.innerHTML = `<input type="search" id="q" placeholder="銘柄名・コード" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><div id="hits"></div>`;
