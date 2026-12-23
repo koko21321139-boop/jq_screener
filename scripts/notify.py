@@ -32,6 +32,7 @@ APP_URL = os.environ.get("APP_URL", "")
 STOP_MODE = os.environ.get("STOP_MODE", "atr")        # atr＝銘柄ごとのATR幅（日本版）／fix8＝8%固定（米国版）
 CURRENCY = os.environ.get("CURRENCY", "JPY")
 GOOD, RS_MIN, MAX_LINES = 45, 80, 6
+CUP_RS = 70           # カップウィズハンドルを知らせる RS の下限
 
 
 def load(name, default):
@@ -185,6 +186,29 @@ def main():
                     lines.append(f"※地合いは「{mstate}」。少額から、損切りを徹底。")
                 send(f"{FLAG} {head} {len(new)}銘柄", "\n".join(lines), "chart_with_upwards_trend")
             state.update(asof=screen.get("asof"), good=codes)
+
+    # ---- ⑤ カップウィズハンドル（J-Quants 版だけ。Yahoo 版のデータには無い） ----
+    if screen and screen.get("cupOn") and screen.get("asof") != prev.get("asof"):
+        excl = excluded()
+        cups = sorted([i for i in screen.get("items", []) if i.get("cup") and (i.get("rs") or 0) >= CUP_RS
+                       and i.get("code") not in excl], key=lambda i: -i["rs"])
+        old = set(prev.get("cup", []))
+        brk = [i for i in cups if i["cup"]["stage"] == "break"]
+        new = [i for i in cups if i["cup"]["stage"] == "handle" and i["code"] not in old]
+
+        def row(i):
+            k, d = i["cup"], days_to(i)
+            return (f"{i['name']}（{i['code']}）RS{round(i['rs'])}　買い {money(k['pivot'])} / 損切り {money(k['stop'])}"
+                    + (f"　⚠決算まで{d}日" if d is not None and 0 <= d <= 14 else "") + jq_note(i))
+        lines = []
+        for head, xs in (("【ハンドルを上抜け】", brk), ("【ハンドル形成中：上抜けを待つ】", new)):
+            if xs:
+                lines += [head] + [row(i) for i in xs[:MAX_LINES]]
+                if len(xs) > MAX_LINES:
+                    lines.append(f"ほか{len(xs) - MAX_LINES}銘柄")
+        if lines:
+            send(f"{FLAG} ☕ カップ：上抜け{len(brk)}・形成中{len(new)}", "\n".join(lines), "")
+        state["cup"] = [i["code"] for i in cups if i["cup"]["stage"] == "handle"]
 
     # ---- ② 地合い回復の合図 ----
     sig = load("market_signal.json", None)

@@ -2,12 +2,13 @@
 「初動」のサインの10年バックテスト（J-Quants・自分専用）：RS と業績で絞ると成績が良くなるかを測る。
 
   - サイン：B（底打ち反転・brev.py）、ステージ1→2、200日線の回復、RSラインの先行、ポケットピボット、
+            カップウィズハンドル（cup.py）と、ハンドルを待たずに前の高値を上抜けた場合（比較用）、
             A（上昇トレンド中のブレイク。毎日のアプリの「通過」＋ブレイクと同じ条件）
   - 絞り込み：なし／RS70以上／増益・黒字転換／両方／両方＋地合い上昇。A は「アプリの点数45点以上」も出す
       RS   ：その日の売買代金1億円以上の全銘柄（上場廃止も含む）の中での順位（アプリと同じ計算式）
       業績 ：シグナルの前日までに開示された決算短信だけで判定（当日の引け後の発表を先取りしない）
   - 期間：業績の前年比がそろう 2018-07 以降。すべての行を同じ期間でそろえる
-  - 売買：シグナルの日の終値で買う。損切りは「買値-8%」と「もみ合いの安値-1%」の高い方。
+  - 売買：シグナルの日の終値で買う。損切りは「買値-8%」と「もみ合い（カップではハンドル）の安値-1%」の高い方。
           25日線を終値で割ったらその日の終値で売る。最長60営業日。手数料は含まない
   - 株価・決算は .jqbt/（Actions のキャッシュ）に置き、次回は差分だけ取る
   - 結果は合言葉（JQ_PASS）で暗号化して data/backtest_b.enc.json に保存。公開ログに銘柄・成績は出さない
@@ -29,6 +30,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brev
+import cup
 import jq_api
 import jq_crypto
 import jq_fins
@@ -270,7 +272,9 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
     dates = g.index
     lo_prev = f["lo"].shift(1).to_numpy(float)
     lo15 = g["Low"].astype(float).rolling(15).min().shift(1).to_numpy(float)
-    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), *fm.items()):
+    ch, cn = cup.signals(g)                      # カップウィズハンドル／ハンドルを待たない上抜け（値は損切りの基準になる安値）
+    mask = lambda d: np.isin(np.arange(len(g)), list(d))
+    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), ("CH", mask(ch)), ("CN", mask(cn)), *fm.items()):
         last = -10 ** 9
         for i in np.flatnonzero(sig):
             if i - last < GAP or i >= len(c) - 1:
@@ -278,7 +282,7 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
             last = i
             if dates[i] < t_from:
                 continue
-            base_lo = lo_prev[i] if kind == "B" else lo15[i]
+            base_lo = (lo_prev[i] if kind == "B" else ch[i] if kind == "CH" else cn[i] if kind == "CN" else lo15[i])
             stop = max(c[i] * 0.92, base_lo * 0.99) if base_lo == base_lo else c[i] * 0.92
             stop = min(stop, c[i] * 0.995)
             r, held, why = trade(o, h, l, c, ma25, i, stop)
@@ -332,7 +336,7 @@ def stats(t: pd.DataFrame) -> dict | None:
             "r20": rd(t["r20"].mean(), 2), "b20": rd(t["b20"].mean(), 2)}
 
 
-SIGNS = [("B", "B 底打ち反転（出来高1.4倍）"), ("S12", "ステージ1→2（150日線の上抜け）"), ("R200", "200日線の回復"),
+SIGNS = [("CH", "カップウィズハンドル（ハンドルの上抜け）"), ("CN", "カップ（ハンドルを待たずに上抜け）"), ("B", "B 底打ち反転（出来高1.4倍）"), ("S12", "ステージ1→2（150日線の上抜け）"), ("R200", "200日線の回復"),
          ("RSL", "RSラインの先行"), ("PP", "ポケットピボット（底から）"), ("A", "A 上昇トレンド中のブレイク")]
 
 

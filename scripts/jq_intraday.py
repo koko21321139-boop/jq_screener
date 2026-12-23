@@ -3,6 +3,7 @@
 
 前日のスクリーニングでピボットの少し下にいる買い候補（総合スコアが付く銘柄）を見張り、
 場中に次の両方を満たしたら ntfy に通知する（同じ銘柄は1日1回まで）。
+カップウィズハンドルのハンドル形成中の銘柄（RS70以上）も、ハンドルの高値を買い場として一緒に見張る。
   - 株価：ピボットを超えて、+5% 以内（伸びきる前）
   - 出来高：今のペースで行けば、50日平均の1.5倍以上（かつ、すでに平均の25%以上できている）
 
@@ -86,7 +87,21 @@ def watchlist(sj: dict) -> list[dict]:
             continue
         out.append({**i, "_score": sc, "_stop": notify.stop_price(i), "_note": notify.jq_note(i)})
     out.sort(key=lambda x: -x["_score"])
-    return out[:MAX_WATCH]
+    # カップウィズハンドルのハンドル形成中（RS70以上）。買い場はハンドルの高値。両方に当たる銘柄はこちらを優先
+    cups = []
+    for i in sj.get("items", []):
+        k = i.get("cup")
+        if (not k or k["stage"] != "handle" or i.get("code") in ex or not i.get("vol50")
+                or (i.get("rs") or 0) < notify.CUP_RS or i["close"] > k["pivot"]):
+            continue
+        d = notify.days_to(i)
+        note = notify.jq_note(i) + (f"　⚠決算まで{d}日" if d is not None and 0 <= d <= 14 else "")
+        cups.append({**i, "pivot": k["pivot"], "_score": notify.long_score(i) or 0, "_stop": k["stop"],
+                     "_note": note, "_cup": True})
+    cups.sort(key=lambda x: -x["rs"])
+    cups = cups[:MAX_WATCH // 2]
+    codes = {x["code"] for x in cups}
+    return cups + [x for x in out if x["code"] not in codes][:MAX_WATCH - len(cups)]
 
 
 # ---------------- 場中の株価（Yahoo・約20分遅れ） ----------------
@@ -214,7 +229,7 @@ def main():
     hits.sort(key=lambda h: -h[0]["_score"])
     lines = []
     for i, q, j in hits[:8]:
-        lines.append(f"{i['code']} {i['name']}（{i['_score']}点）{i['_note']}\n"
+        lines.append(f"{i['code']} {i['name']}（{'☕カップ・RS' + str(round(i['rs'])) if i.get('_cup') else str(i['_score']) + '点'}）{i['_note']}\n"
                      f"　{round(q['last']):,}円＝ピボット{j['over']:+.1f}%・出来高ペース{j['pace']:.1f}倍"
                      f"・損切り{round(i['_stop']):,}円")
     t = max(q["time"] for _, q, _ in hits)
