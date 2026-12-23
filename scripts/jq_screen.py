@@ -230,6 +230,8 @@ def main():
                 bad[type(ex).__name__] = bad.get(type(ex).__name__, 0) + 1
             if k:
                 it["cup"] = k
+                f = calc(it["code"])                  # 増益・黒字転換（バックテストの「増益・黒字転換」と同じ条件。不明は None）
+                k["good"] = bool((f.get("qEpsYoY") or 0) > 0 or f.get("npNote") == "黒字転換") if f else None
                 it["vol50"] = round(float(df["Volume"].iloc[-50:].mean()))
                 if "cs" not in it:
                     r = calc(it["code"])
