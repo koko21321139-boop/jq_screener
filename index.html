@@ -459,9 +459,11 @@ function bView() {
 }
 
 // カップウィズハンドル（scripts/cup.py）
+const cupBest = i => i.cup.good === true && i.rs >= 70;   // バックテストで成績が良かった条件
 function cupRow(i) {
   const k = i.cup, st = stars.has(i.code), d = daysTo(i);
-  const tags = [i.ttPass === 8 && '<span class="pill ok">トレンド通過</span>', i.rs < 70 && '<span class="pill warn">RS70未満（通知なし）</span>',
+  const tags = [cupBest(i) ? '<span class="pill hot">◎ RS70以上＋増益</span>' : k.good && '<span class="pill ok">増益</span>', k.good === false && '<span class="pill">増益でない</span>',
+    i.ttPass === 8 && '<span class="pill ok">トレンド通過</span>', i.rs < 70 && '<span class="pill warn">RS70未満（通知なし）</span>',
     i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
     i.jq?.rev && `<span class="pill ${i.jq.rev.dir === 'up' ? 'ok' : 'warn'}">${i.jq.rev.dir === 'up' ? '上方修正' : '下方修正'} ${i.jq.rev.chg > 0 ? '+' : ''}${i.jq.rev.chg}%</span>`,
     DISC.dilution?.[i.code] && '<span class="pill warn">⚠ 増資等の届出</span>',
@@ -477,11 +479,11 @@ function cupRow(i) {
 }
 function cupView() {
   if (!D.cupOn) return '<div class="empty">カップの判定は、次回のスクリーニングから表示されます</div>';
-  const all = D.items.filter(i => i.cup && !DISC.tob?.[i.code]).sort((a, b) => (b.rs ?? 0) - (a.rs ?? 0));
+  const all = D.items.filter(i => i.cup && !DISC.tob?.[i.code]).sort((a, b) => cupBest(b) - cupBest(a) || (b.rs ?? 0) - (a.rs ?? 0));
   const brk = all.filter(i => i.cup.stage === 'break'), hd = all.filter(i => i.cup.stage === 'handle');
   return `<div class="sec">今日ハンドルを上抜け（${brk.length}）</div>${brk.map(cupRow).join('') || '<div class="empty">ありません</div>'}
     <div class="sec">ハンドル形成中：上抜けを待つ（${hd.length}）</div>${hd.map(cupRow).join('') || '<div class="empty">ありません</div>'}
-    <p class="note">30%以上上げたあと、7〜50週・深さ12〜33%の丸いカップを作って前の高値の近くまで戻り、5〜25日の小さな下げ（ハンドル、12%以内・出来高は減少）を作っている銘柄です。買い場はハンドルの高値で、終値で出来高1.4倍以上を伴って超えたら「上抜け」です。RS70以上だけを通知します。形の判定は機械的なので、買う前にチャートを見て確認してください。過去の成績は「底打ち」タブの下にあります。</p>`;
+    <p class="note">30%以上上げたあと、7〜50週・深さ12〜33%の丸いカップを作って前の高値の近くまで戻り、5〜25日の小さな下げ（ハンドル、12%以内・出来高は減少）を作っている銘柄です。買い場はハンドルの高値で、終値で出来高1.4倍以上を伴って超えたら「上抜け」です。RS70以上だけを通知します。◎は、過去の検証で成績が良かった「RS70以上＋増益・黒字転換」の銘柄で、先頭に並べています。検証は上抜けた日の終値で買った成績です。形の判定は機械的なので、買う前にチャートを見て確認してください。過去の成績は「底打ち」タブの下にあります。</p>`;
 }
 
 function secRank(name) {
