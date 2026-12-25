@@ -219,6 +219,7 @@ def main():
     sj = json.loads((WORK / "screen.json").read_text(encoding="utf-8"))
     import brev
     import cup
+    import granville
     bad = {}
     for it in sj.get("items", []):
         df = prices.get(f"{it['code']}.T")
@@ -249,6 +250,18 @@ def main():
                     r = calc(it["code"])
                     it["jq"] = {k: r.get(k) for k in ("rev", "fcNpYoY", "fcFY", "period", "lastDisc", "npNote")}
                     it["fund"] = {"nextEarnings": nxt.get(it["code"])}
+        if df is not None and it.get("ttPass", 0) < 8:   # グランビル転換（75日線）。B と同じ別枠
+            try:
+                g = granville.today(df)
+            except Exception as ex:
+                g = None
+                log("  グランビル転換の判定ができない銘柄がありました", type(ex).__name__)
+            if g:
+                it["g"] = g
+                if "cs" not in it:
+                    r = calc(it["code"])
+                    it["jq"] = {k: r.get(k) for k in ("rev", "fcNpYoY", "fcFY", "period", "lastDisc", "npNote")}
+                    it["fund"] = {"nextEarnings": nxt.get(it["code"])}
         if "cs" not in it:
             continue
         r = calc(it["code"])
@@ -260,12 +273,13 @@ def main():
     if bad:
         log(f"  カップの判定ができない銘柄：{bad}")
     sj["cupOn"] = True
+    sj["granvilleOn"] = True
     sj["source"] = "J-Quants"
     (WORK / "screen.json").write_text(json.dumps(sj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     seal_work()
     n = sum(1 for i in sj.get("items", []) if i.get("ttPass") == 8)
     nb = sum(1 for i in sj.get("items", []) if i.get("b"))
-    log(f"暗号化して保存しました（{sj.get('asof')}、{len(sj.get('items', []))} 銘柄、通過 {n}、B {nb}、カップ {sum(1 for i in sj.get('items', []) if i.get('cup'))}）")
+    log(f"暗号化して保存しました（{sj.get('asof')}、{len(sj.get('items', []))} 銘柄、通過 {n}、B {nb}、グランビル {sum(1 for i in sj.get('items', []) if i.get('g'))}、カップ {sum(1 for i in sj.get('items', []) if i.get('cup'))}）")
 
 
 if __name__ == "__main__":

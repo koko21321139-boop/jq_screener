@@ -1,7 +1,7 @@
 """
 「初動」のサインの10年バックテスト（J-Quants・自分専用）：RS と業績で絞ると成績が良くなるかを測る。
 
-  - サイン：B（底打ち反転・brev.py）、ステージ1→2、200日線の回復、RSラインの先行、ポケットピボット、
+  - サイン：B（底打ち反転・brev.py）、グランビル転換（granville.py）、ステージ1→2、200日線の回復、RSラインの先行、ポケットピボット、
             カップウィズハンドル（cup.py）と、ハンドルを待たずに前の高値を上抜けた場合（比較用）、
             A（上昇トレンド中のブレイク。毎日のアプリの「通過」＋ブレイクと同じ条件）
   - 絞り込み：なし／RS70以上／増益・黒字転換／両方／両方＋地合い上昇。A は「アプリの点数45点以上」も出す
@@ -31,6 +31,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brev
 import cup
+import granville
 import jq_api
 import jq_crypto
 import jq_fins
@@ -258,7 +259,7 @@ def trade(o, h, l, c, ma25, i: int, stop: float) -> tuple[float, int, str]:
 
 
 def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Series, rs: dict, fins: dict) -> list[dict]:
-    """1銘柄ぶんのシグナルと売買。kind：B・A・S12・R200・RSL・PP"""
+    """1銘柄ぶんのシグナルと売買。kind：B・A・G1・S12・R200・RSL・PP"""
     out, t_from = [], pd.Timestamp(FROM)
     if code not in stocks or len(g) < 260:
         return []
@@ -274,7 +275,7 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
     lo15 = g["Low"].astype(float).rolling(15).min().shift(1).to_numpy(float)
     ch, cn = cup.signals(g)                      # カップウィズハンドル／ハンドルを待たない上抜け（値は損切りの基準になる安値）
     mask = lambda d: np.isin(np.arange(len(g)), list(d))
-    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), ("CH", mask(ch)), ("CN", mask(cn)), *fm.items()):
+    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), ("G1", granville.frame(g)["sig"].to_numpy(bool)), ("CH", mask(ch)), ("CN", mask(cn)), *fm.items()):
         last = -10 ** 9
         for i in np.flatnonzero(sig):
             if i - last < GAP or i >= len(c) - 1:
@@ -336,7 +337,7 @@ def stats(t: pd.DataFrame) -> dict | None:
             "r20": rd(t["r20"].mean(), 2), "b20": rd(t["b20"].mean(), 2)}
 
 
-SIGNS = [("CH", "カップウィズハンドル（ハンドルの上抜け）"), ("CN", "カップ（ハンドルを待たずに上抜け）"), ("B", "B 底打ち反転（出来高1.4倍）"), ("S12", "ステージ1→2（150日線の上抜け）"), ("R200", "200日線の回復"),
+SIGNS = [("CH", "カップウィズハンドル（ハンドルの上抜け）"), ("CN", "カップ（ハンドルを待たずに上抜け）"), ("B", "B 底打ち反転（出来高1.4倍）"), ("G1", "グランビル転換（75日線）"), ("S12", "ステージ1→2（150日線の上抜け）"), ("R200", "200日線の回復"),
          ("RSL", "RSラインの先行"), ("PP", "ポケットピボット（底から）"), ("A", "A 上昇トレンド中のブレイク")]
 
 

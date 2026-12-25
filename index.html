@@ -433,6 +433,26 @@ function bRow(i) {
       <span>200日線まで<b>${room(b.to200)}</b></span><span>52週高値まで<b>${room(b.toHi)}</b></span></div>
     ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
 }
+// グランビル転換（scripts/granville.py）：75日線が上向きに変わり、出来高を伴って上抜けた日
+function gRow(i) {
+  const g = i.g, st = stars.has(i.code), d = daysTo(i);
+  const tags = [i.b && '<span class="pill ok">B にも該当</span>',
+    i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
+    DISC.dilution?.[i.code] && '<span class="pill warn">⚠ 増資等の届出</span>',
+    d != null && d >= 0 && d <= 14 && `<span class="pill warn">決算まで${d}日</span>`].filter(Boolean).join('');
+  return `<div class="os-row"><div class="top"><span class="name">${esc(i.name)}</span><span class="code">${esc(i.code)}</span>
+      <span class="meta">${esc(i.sector)}</span>
+      <button class="star" data-star="${esc(i.code)}" aria-pressed="${st}" aria-label="ウォッチ">${st ? '★' : '☆'}</button></div>
+    <div class="os-nums"><span>株価<b>${yen(i.close)}</b></span><span>75日線から<b>${sgn(g.over, 1)}</b></span>
+      <span>出来高<b>${g.volX}倍</b></span><span>損切り目安<b>${yen(g.stop)}</b></span></div>
+    ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
+}
+function gView() {
+  if (!D.granvilleOn) return '<div class="sec">グランビル転換</div><div class="empty">次回のスクリーニングから表示されます</div>';
+  const all = D.items.filter(i => i.g).sort((a, b) => b.g.volX - a.g.volX);
+  return `<div class="sec">グランビル転換・75日線（${all.length}）</div>${all.map(gRow).join('') || '<div class="empty">今日はありません</div>'}
+    <p class="note">下向き・横ばいだった75日線が上向きに変わり、終値が出来高1.5倍以上で下から上抜けた銘柄です。成績は下のバックテストで確認してください。</p>`;
+}
 function btView() {
   if (!BBT?.signs?.length) return `<p class="note">初動のバックテストは、Actionsの「バックテスト（B 底打ち反転・10年）」を動かすと、ここに表示されます。</p>`;
   const d = x => x.replaceAll('-', '/');
@@ -449,12 +469,13 @@ function btView() {
 }
 function bView() {
   const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
-  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + btView();
+  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView();
   brk.sort((a, b) => (b.b.volX ?? 0) - (a.b.volX ?? 0)); stp.sort((a, b) => a.b.toPivot - b.b.toPivot);
   return `<div class="sec">今日のブレイク（${brk.length}）</div>${brk.map(bRow).join('') || '<div class="empty">ありません</div>'}
     <div class="sec">待機：ピボットまで3%以内（${stp.length}）</div>${stp.slice(0, state.limit).map(bRow).join('') || '<div class="empty">ありません</div>'}
     ${stp.length > state.limit ? `<button class="more" id="more">さらに表示（残り${stp.length - state.limit}）</button>` : ''}
     <p class="note">B は、20%以上下げたあと底を固めた銘柄が、15日間の小さなもみ合い（安値の切り上げ・値幅18%以内で縮小・出来高の減少・10日線上向き・25日線の上）を、出来高1.4倍以上で上抜けたものです。まだ長期の上昇トレンドではないので、ミネルヴィニのやり方では「買わない場所」にあたります。上に200日線や過去の高値帯（戻り売り）が近い銘柄は伸びにくいので、「200日線まで」「52週高値まで」の余地を確認してください。</p>
+    ${gView()}
     ${btView()}`;
 }
 
@@ -589,7 +610,7 @@ function render() {
   if (!D) return;
   const pass = D.items.filter(i => i.ttPass === 8), near = D.items.filter(i => i.ttPass === 7);
   $('#n-pass').textContent = pass.length; $('#n-near').textContent = near.length;
-  $('#n-brev').textContent = D.items.filter(i => i.b).length;
+  $('#n-brev').textContent = D.items.filter(i => i.b || i.g).length;
   $('#n-cup').textContent = D.items.filter(i => i.cup).length;
   const ms = D.market?.state || '不明';
   $('#sub').innerHTML = `${D.asof.replaceAll('-', '/')} 終値・${D.count}銘柄　地合い <span class="mkt ${ms === '上昇トレンド' ? 'good' : ms.startsWith('注意') ? 'warn' : 'bad'}">${esc(ms)}</span>`;
