@@ -224,9 +224,9 @@ def main():
     bad = {}
     for it in sj.get("items", []):
         df = prices.get(f"{it['code']}.T")
-        if df is not None and len(df) >= 60:          # バイクラ（買いの出尽くし）：直近5営業日に出ていれば日付を付ける
+        if df is not None and len(df) >= 180:         # バイクラの確定（climax.py）：直近5営業日に出ていれば日付を付ける
             try:
-                q = climax.signals(df.iloc[-120:]).iloc[-5:]
+                q = climax.signals(df.iloc[-260:]).iloc[-5:]
                 if q.any():
                     it["clx"] = f"{q[q].index[-1]:%Y-%m-%d}"
             except Exception as ex:

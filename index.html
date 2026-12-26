@@ -192,7 +192,7 @@ function letters(i) {
   return `<div class="letters">${'CANSLIM'.split('').map(k => `<span class="letter ${L[k] ? 'on' : L[k] == null ? 'na' : ''}" title="${tip[k]}">${k}</span>`).join('')}</div>`;
 }
 
-// バイイングクライマックス（scripts/climax.py）：直近5営業日に、急騰の末の大商いと失速が出た銘柄
+// バイイングクライマックス（scripts/climax.py）：直近5営業日に、急騰のあとの崩れ（確定）が出た銘柄
 const clxPill = i => i.clx && `<span class="pill warn">⚠ バイクラ ${esc(i.clx.slice(5).replace('-', '/'))}</span>`;
 function daysTo(i) {
   const d = i.fund?.nextEarnings;
@@ -468,7 +468,7 @@ function btView() {
       ${(x => x?.years ? `<p class="meta">「${esc(x.name)}」の年ごと</p><table class="bt"><tr><th>年</th><th>件数</th><th>勝率</th><th>平均</th><th>対TOPIX</th></tr>${x.years.map(y => `<tr><th scope="row">${y.y}</th><td>${y.n}</td><td>${y.win}%</td><td>${sgn(y.mean, 2)}</td><td>${sgn(y.ex, 2)}</td></tr>`).join('')}</table>` : '')(g.rows.find(x => x.name === (g.key === 'A' ? 'アプリ45点以上' : '両方')))}</details></article>`;
   return `<div class="sec">初動のバックテスト（${d(BBT.from)}〜${d(BBT.to)}）</div>${BBT.signs.map(card).join('')}
     ${BBT.worst?.length ? `<details class="card"><summary class="meta">大きく負けた取引（確認用）</summary><table class="bt"><tr><th>銘柄</th><th>買った日</th><th>損益</th><th>保有</th></tr>${BBT.worst.map(w => `<tr><th scope="row">${esc(w.code)}</th><td>${d(w.date)}</td><td>${sgn(w.ret)}</td><td>${w.held}日</td></tr>`).join('')}</table></details>` : ''}
-    <p class="note">PFは「勝ちの合計÷負けの合計」で、1を超えると利益です。対TOPIXは、同じ日に買って同じ日に売ったTOPIX連動ETFとの差です。RSは売買代金1億円以上の銘柄の中での順位、業績は買う前日までに発表された決算だけで判定しています。シグナルの日の終値で買い、損切り（買値-8%と、もみ合いやハンドルの安値-1%の高い方）・25日線割れ（終値）のどちらかで売った成績です。グランビル①〜③は、損切りが買値-8%、売りが買いに使った線（75日か200日）の終値割れです。保有日数の上限はなく、保有中のものは最後の日の株価で評価しています。◎は「100件以上・前半も後半もプラス・TOPIXを上回る」を満たす条件です。「バイクラ」は、15日で25%以上の急騰・50日線から25%以上の乖離・出来高2倍以上（20日で最大）・普段の1.5倍以上の値幅・引けにかけての失速がそろった日です。「バイクラ発生分」の2行は、保有中にバイクラが出た取引だけを取り出して、売り方の違いを比べたものです（買うときには分からないので、買いの成績としては見ません）。確認できたスピンオフの権利落ちをまたぐ取引は除いています。上場廃止した銘柄も含みます。手数料・税金・約定のずれは含みません。前半・後半の境目は${d(BBT.mid)}です。</p>`;
+    <p class="note">PFは「勝ちの合計÷負けの合計」で、1を超えると利益です。対TOPIXは、同じ日に買って同じ日に売ったTOPIX連動ETFとの差です。RSは売買代金1億円以上の銘柄の中での順位、業績は買う前日までに発表された決算だけで判定しています。シグナルの日の終値で買い、損切り（買値-8%と、もみ合いやハンドルの安値-1%の高い方）・25日線割れ（終値）のどちらかで売った成績です。グランビル①〜③は、損切りが買値-8%、売りが買いに使った線（75日か200日）の終値割れです。保有日数の上限はなく、保有中のものは最後の日の株価で評価しています。◎は「100件以上・前半も後半もプラス・TOPIXを上回る」を満たす条件です。「バイクラ」は、急騰した日ではなく崩れ始めた日です。30営業日以上続いた上昇の終盤に、50日線から普段の値幅の7倍以上離れ、最大の出来高・最大の値幅・窓開け・10日で8日以上の上昇のうち2つ以上が出たら警戒に入り、5営業日以内に終値が前日の安値を割るか、大商いで値幅の下半分で引けたら確定です。「バイクラ発生分」の2行は、保有中にバイクラが出た取引だけを取り出して、売り方の違いを比べたものです（買うときには分からないので、買いの成績としては見ません）。確認できたスピンオフの権利落ちをまたぐ取引は除いています。上場廃止した銘柄も含みます。手数料・税金・約定のずれは含みません。前半・後半の境目は${d(BBT.mid)}です。</p>`;
 }
 function bView() {
   const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
