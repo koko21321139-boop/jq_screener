@@ -11,6 +11,7 @@
   - 売買：シグナルの日の終値で買う。損切りは「買値-8%」と「もみ合い（カップではハンドル）の安値-1%」の高い方。
           25日線を終値で割ったらその日の終値で売る。保有日数の上限はない（比較用に60営業日で売った場合も出す）。手数料は含まない
           グランビルの3法則（G75*・G200*）は、損切りは買値-8%だけ、売りは「買いに使った線」の終値割れ。保有中は買い増さない
+  - 比較用に、バイイングクライマックス（climax.py）が出たらその日の終値で売った場合も出す
   - スピンオフの権利落ち（株価だけ下がり、分配された子会社株が計算に入らない）をまたぐ取引は除く
   - 株価・決算は .jqbt/（Actions のキャッシュ）に置き、次回は差分だけ取る
   - 結果は合言葉（JQ_PASS）で暗号化して data/backtest_b.enc.json に保存。公開ログに銘柄・成績は出さない
@@ -32,6 +33,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brev
+import climax
 import cup
 import granville
 import jq_api
@@ -248,7 +250,7 @@ def first_moves(df: pd.DataFrame, bench: pd.Series) -> dict:
     return {k: x.fillna(False).to_numpy(bool) for k, x in (("S12", s12), ("R200", r200), ("RSL", rslead), ("PP", pocket))}
 
 
-def trade(o, h, l, c, ma, i: int, stop: float, cap: int | None = None) -> tuple[float, int, str]:
+def trade(o, h, l, c, ma, i: int, stop: float, cap: int | None = None, clx=None) -> tuple[float, int, str]:
     """i 日目の終値で買い、損切りか ma の終値割れで売る。cap は保有日数の上限（なければデータの最後の日の値で評価）。"""
     e = c[i]
     end = len(c) - 1 if cap is None else min(len(c) - 1, i + cap)
@@ -257,6 +259,8 @@ def trade(o, h, l, c, ma, i: int, stop: float, cap: int | None = None) -> tuple[
             return (o[j] / e - 1) * 100, j - i, "stop"
         if l[j] <= stop:
             return (stop / e - 1) * 100, j - i, "stop"
+        if clx is not None and clx[j]:
+            return (c[j] / e - 1) * 100, j - i, "climax"
         if c[j] < ma[j]:
             return (c[j] / e - 1) * 100, j - i, "ma"
     return (c[end] / e - 1) * 100, end - i, "end"
@@ -281,6 +285,7 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
     line = {n: g["Close"].astype(float).rolling(n).mean().to_numpy(float) for n in (75, 200)}
     gv = {f"G{n}{x}": s for n in line for x, s in granville.laws(g, n).items()}
     vx = (g["Volume"].astype(float) / g["Volume"].astype(float).rolling(50).mean().shift(1)).to_numpy(float)
+    clx = climax.signals(g).to_numpy(bool)
     spin = pd.Timestamp(SPINOFF[code]) if code in SPINOFF else None
     mask = lambda d: np.isin(np.arange(len(g)), list(d))
     for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), ("G1", granville.frame(g)["sig"].to_numpy(bool)), ("CH", mask(ch)), ("CN", mask(cn)), *fm.items(), *gv.items()):
@@ -297,6 +302,7 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
             stop = c[i] * 0.92 if kind in gv else min(stop, c[i] * 0.995)
             r, held, why = trade(o, h, l, c, ma, i, stop)
             r60, held60, why60 = trade(o, h, l, c, ma, i, stop, CAP)
+            rC, heldC, whyC = trade(o, h, l, c, ma, i, stop, clx=clx)
             if kind in gv:
                 out_at = i + held
             d = dates[i]
@@ -312,7 +318,8 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
             fu = fund_at(fins.get(code), d)
             rk = float(rsc.get(d, np.nan))
             row = {"kind": kind, "code": code, "date": d, "ret": r, "held": held, "why": why, "r20": r20, "b20": b20,
-                   "ex": r - bh(held), "ret60": r60, "held60": held60, "why60": why60, "ex60": r60 - bh(held60), "volX": vx[i], "rs": rk, "mkt": bool(bench_up.get(d, False)),
+                   "ex": r - bh(held), "ret60": r60, "held60": held60, "why60": why60, "ex60": r60 - bh(held60),
+                   "retC": rC, "heldC": heldC, "whyC": whyC, "exC": rC - bh(heldC), "volX": vx[i], "rs": rk, "mkt": bool(bench_up.get(d, False)),
                    "good": bool((fu.get("qEpsYoY") or 0) > 0 or fu.get("npNote") == "黒字転換"), "hasFund": bool(fu)}
             row["score"] = app_score(g, i, bench_c, rk, fu) if kind == "A" and rk >= 70 else None
             out.append(row)
@@ -373,6 +380,9 @@ def summarize(tr: list[dict], p_to: str) -> dict:
         if kind.startswith(("G75", "G200")):
             rows.append(("出来高1.5倍以上", x[x["volX"] >= 1.5]))
         rows.append(("比較：60日で売る", x.assign(ret=x["ret60"], held=x["held60"], why=x["why60"], ex=x["ex60"])))
+        xc = x.assign(ret=x["retC"], held=x["heldC"], why=x["whyC"], ex=x["exC"])
+        hit = x["whyC"] == "climax"
+        rows += [("比較：バイクラでも売る", xc), ("バイクラ発生分：線割れまで保有", x[hit]), ("バイクラ発生分：その日に売る", xc[hit])]
         if kind == "A":
             sc = pd.to_numeric(x["score"])
             rows += [("アプリ45点以上", x[sc >= 45]), ("アプリ60点以上", x[sc >= 60])]
