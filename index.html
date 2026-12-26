@@ -192,6 +192,8 @@ function letters(i) {
   return `<div class="letters">${'CANSLIM'.split('').map(k => `<span class="letter ${L[k] ? 'on' : L[k] == null ? 'na' : ''}" title="${tip[k]}">${k}</span>`).join('')}</div>`;
 }
 
+// バイイングクライマックス（scripts/climax.py）：直近5営業日に、急騰の末の大商いと失速が出た銘柄
+const clxPill = i => i.clx && `<span class="pill warn">⚠ バイクラ ${esc(i.clx.slice(5).replace('-', '/'))}</span>`;
 function daysTo(i) {
   const d = i.fund?.nextEarnings;
   if (!d) return null;
@@ -416,7 +418,7 @@ function oversoldView() {
 // B：底打ち反転・小ブレイク（scripts/brev.py）。A（トレンドテンプレート通過）とは別枠
 function bRow(i) {
   const b = i.b, st = stars.has(i.code);
-  const tags = [b.stage === 'break' ? '<span class="pill hot">ブレイク</span>' : '<span class="pill">待機</span>',
+  const tags = [clxPill(i), b.stage === 'break' ? '<span class="pill hot">ブレイク</span>' : '<span class="pill">待機</span>',
     b.to200 > 0 && b.to200 <= 10 && `<span class="pill warn">200日線まで+${b.to200.toFixed(0)}%</span>`,
     i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
     i.jq?.rev && `<span class="pill ${i.jq.rev.dir === 'up' ? 'ok' : 'warn'}">${i.jq.rev.dir === 'up' ? '上方修正' : '下方修正'} ${i.jq.rev.chg > 0 ? '+' : ''}${i.jq.rev.chg}%</span>`,
@@ -436,7 +438,7 @@ function bRow(i) {
 // グランビル転換（scripts/granville.py）：75日線が上向きに変わり、出来高を伴って上抜けた日
 function gRow(i) {
   const g = i.g, st = stars.has(i.code), d = daysTo(i);
-  const tags = [i.b && '<span class="pill ok">B にも該当</span>',
+  const tags = [clxPill(i), i.b && '<span class="pill ok">B にも該当</span>',
     i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
     DISC.dilution?.[i.code] && '<span class="pill warn">⚠ 増資等の届出</span>',
     d != null && d >= 0 && d <= 14 && `<span class="pill warn">決算まで${d}日</span>`].filter(Boolean).join('');
@@ -484,7 +486,7 @@ function bView() {
 const cupBest = i => i.cup.good === true && i.rs >= 70;   // バックテストで成績が良かった条件
 function cupRow(i) {
   const k = i.cup, st = stars.has(i.code), d = daysTo(i);
-  const tags = [cupBest(i) ? '<span class="pill hot">◎ RS70以上＋増益</span>' : k.good && '<span class="pill ok">増益</span>', k.good === false && '<span class="pill">増益でない</span>',
+  const tags = [clxPill(i), cupBest(i) ? '<span class="pill hot">◎ RS70以上＋増益</span>' : k.good && '<span class="pill ok">増益</span>', k.good === false && '<span class="pill">増益でない</span>',
     i.ttPass === 8 && '<span class="pill ok">トレンド通過</span>', i.rs < 70 && '<span class="pill warn">RS70未満（通知なし）</span>',
     i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
     i.jq?.rev && `<span class="pill ${i.jq.rev.dir === 'up' ? 'ok' : 'warn'}">${i.jq.rev.dir === 'up' ? '上方修正' : '下方修正'} ${i.jq.rev.chg > 0 ? '+' : ''}${i.jq.rev.chg}%</span>`,
@@ -516,7 +518,7 @@ function secRank(name) {
 function card(i) {
   const st = stars.has(i.code), s = i.ttPass === 8 ? streak(i.code) : 0;
   const isNew = Object.keys(HIST).length > 1 ? s === 1 : i.new;
-  const tags = [isNew && '<span class="pill hot">新規通過</span>', i.breakout && '<span class="pill hot">ブレイク</span>',
+  const tags = [clxPill(i), isNew && '<span class="pill hot">新規通過</span>', i.breakout && '<span class="pill hot">ブレイク</span>',
     i.vcp && '<span class="pill ok">VCP候補</span>', i.cup && '<span class="pill ok">カップ＋ハンドル</span>', i.tight && '<span class="pill ok">3週タイト</span>',
     i.pocket && '<span class="pill ok">ポケットピボット</span>',
     i.rsLead ? '<span class="pill ok">RSライン先行</span>' : i.rsLineHigh && '<span class="pill">RSライン高値</span>',

@@ -12,6 +12,7 @@
           25日線を終値で割ったらその日の終値で売る。保有日数の上限はない（比較用に60営業日で売った場合も出す）。手数料は含まない
           グランビルの3法則（G75*・G200*）は、損切りは買値-8%だけ、売りは「買いに使った線」の終値割れ。保有中は買い増さない
   - 比較用に、バイイングクライマックス（climax.py）が出たらその日の終値で売った場合も出す
+  - グランビル以外のサインは、50日線割れまで持った場合（アプリの手仕舞い目安と同じ線）と、それにバイクラ売りを足した場合も出す
   - スピンオフの権利落ち（株価だけ下がり、分配された子会社株が計算に入らない）をまたぐ取引は除く
   - 株価・決算は .jqbt/（Actions のキャッシュ）に置き、次回は差分だけ取る
   - 結果は合言葉（JQ_PASS）で暗号化して data/backtest_b.enc.json に保存。公開ログに銘柄・成績は出さない
@@ -282,8 +283,8 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
     lo_prev = f["lo"].shift(1).to_numpy(float)
     lo15 = g["Low"].astype(float).rolling(15).min().shift(1).to_numpy(float)
     ch, cn = cup.signals(g)                      # カップウィズハンドル／ハンドルを待たない上抜け（値は損切りの基準になる安値）
-    line = {n: g["Close"].astype(float).rolling(n).mean().to_numpy(float) for n in (75, 200)}
-    gv = {f"G{n}{x}": s for n in line for x, s in granville.laws(g, n).items()}
+    line = {n: g["Close"].astype(float).rolling(n).mean().to_numpy(float) for n in (50, 75, 200)}
+    gv = {f"G{n}{x}": s for n in (75, 200) for x, s in granville.laws(g, n).items()}
     vx = (g["Volume"].astype(float) / g["Volume"].astype(float).rolling(50).mean().shift(1)).to_numpy(float)
     clx = climax.signals(g).to_numpy(bool)
     spin = pd.Timestamp(SPINOFF[code]) if code in SPINOFF else None
@@ -303,10 +304,13 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
             r, held, why = trade(o, h, l, c, ma, i, stop)
             r60, held60, why60 = trade(o, h, l, c, ma, i, stop, CAP)
             rC, heldC, whyC = trade(o, h, l, c, ma, i, stop, clx=clx)
+            alt = {}
             if kind in gv:
                 out_at = i + held
+            else:
+                alt = {"L": trade(o, h, l, c, line[50], i, stop), "LC": trade(o, h, l, c, line[50], i, stop, clx=clx)}
             d = dates[i]
-            if spin is not None and d < spin <= dates[i + held]:
+            if spin is not None and d < spin <= dates[i + max([held, *(x[1] for x in alt.values())])]:
                 continue
             r20 = (c[min(i + 20, len(c) - 1)] / c[i] - 1) * 100
             bc = bench_c.reindex([d]).iloc[0] if d in bench_c.index else np.nan
@@ -321,6 +325,8 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
                    "ex": r - bh(held), "ret60": r60, "held60": held60, "why60": why60, "ex60": r60 - bh(held60),
                    "retC": rC, "heldC": heldC, "whyC": whyC, "exC": rC - bh(heldC), "volX": vx[i], "rs": rk, "mkt": bool(bench_up.get(d, False)),
                    "good": bool((fu.get("qEpsYoY") or 0) > 0 or fu.get("npNote") == "黒字転換"), "hasFund": bool(fu)}
+            for k, (ra, ha, wa) in alt.items():
+                row.update({f"ret{k}": ra, f"held{k}": ha, f"why{k}": wa, f"ex{k}": ra - bh(ha)})
             row["score"] = app_score(g, i, bench_c, rk, fu) if kind == "A" and rk >= 70 else None
             out.append(row)
     return out
@@ -382,6 +388,9 @@ def summarize(tr: list[dict], p_to: str) -> dict:
         rows.append(("比較：60日で売る", x.assign(ret=x["ret60"], held=x["held60"], why=x["why60"], ex=x["ex60"])))
         xc = x.assign(ret=x["retC"], held=x["heldC"], why=x["whyC"], ex=x["exC"])
         hit = x["whyC"] == "climax"
+        if not kind.startswith(("G75", "G200")):
+            for k, name in (("L", "比較：50日線割れで売る"), ("LC", "比較：50日線割れかバイクラで売る")):
+                rows.append((name, x.assign(ret=x[f"ret{k}"], held=x[f"held{k}"], why=x[f"why{k}"], ex=x[f"ex{k}"])))
         rows += [("比較：バイクラでも売る", xc), ("バイクラ発生分：線割れまで保有", x[hit]), ("バイクラ発生分：その日に売る", xc[hit])]
         if kind == "A":
             sc = pd.to_numeric(x["score"])

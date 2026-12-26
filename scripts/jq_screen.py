@@ -218,11 +218,19 @@ def main():
     # 仕上げ：C・A を J-Quants の計算に置き換え（年間の伸びは分割の影響がない純利益で）、予想修正などを足す
     sj = json.loads((WORK / "screen.json").read_text(encoding="utf-8"))
     import brev
+    import climax
     import cup
     import granville
     bad = {}
     for it in sj.get("items", []):
         df = prices.get(f"{it['code']}.T")
+        if df is not None and len(df) >= 60:          # バイクラ（買いの出尽くし）：直近5営業日に出ていれば日付を付ける
+            try:
+                q = climax.signals(df.iloc[-120:]).iloc[-5:]
+                if q.any():
+                    it["clx"] = f"{q[q].index[-1]:%Y-%m-%d}"
+            except Exception as ex:
+                bad[type(ex).__name__] = bad.get(type(ex).__name__, 0) + 1
         if df is not None:                            # カップウィズハンドル（トレンドテンプレートの通過とは別に全銘柄で見る）
             try:
                 k = cup.today(df)
@@ -271,7 +279,7 @@ def main():
         if df is not None:                            # 場中のブレイク通知（jq_intraday.py）で出来高のペースを見るため
             it["vol50"] = round(float(df["Volume"].iloc[-50:].mean()))
     if bad:
-        log(f"  カップの判定ができない銘柄：{bad}")
+        log(f"  カップ・バイクラの判定ができない銘柄：{bad}")
     sj["cupOn"] = True
     sj["granvilleOn"] = True
     sj["source"] = "J-Quants"
