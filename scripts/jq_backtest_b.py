@@ -9,7 +9,9 @@
       業績 ：シグナルの前日までに開示された決算短信だけで判定（当日の引け後の発表を先取りしない）
   - 期間：業績の前年比がそろう 2018-07 以降。すべての行を同じ期間でそろえる
   - 売買：シグナルの日の終値で買う。損切りは「買値-8%」と「もみ合い（カップではハンドル）の安値-1%」の高い方。
-          25日線を終値で割ったらその日の終値で売る。最長60営業日。手数料は含まない
+          25日線を終値で割ったらその日の終値で売る。保有日数の上限はない（比較用に60営業日で売った場合も出す）。手数料は含まない
+          グランビルの3法則（G75*・G200*）は、損切りは買値-8%だけ、売りは「買いに使った線」の終値割れ。保有中は買い増さない
+  - スピンオフの権利落ち（株価だけ下がり、分配された子会社株が計算に入らない）をまたぐ取引は除く
   - 株価・決算は .jqbt/（Actions のキャッシュ）に置き、次回は差分だけ取る
   - 結果は合言葉（JQ_PASS）で暗号化して data/backtest_b.enc.json に保存。公開ログに銘柄・成績は出さない
 必要な Secret：JQUANTS_API_KEY、JQ_PASS
@@ -47,7 +49,9 @@ FIELDS = {"AdjO": "Open", "AdjH": "High", "AdjL": "Low", "AdjC": "Close", "AdjVo
 BENCH = "1306"
 FROM = os.environ.get("BT_FROM") or "2018-07-01"
 MID = os.environ.get("BT_MID") or "2022-10-01"      # 前半・後半の境目
-HOLD = 60
+CAP = 60           # 比較用：この営業日数で売った場合
+# スピンオフの権利落ち日（会社・証券会社・取引所の発表で確認できたもの）
+SPINOFF = {"3134": "2025-10-30", "6676": "2024-09-27"}
 GAP = 20           # 同じ銘柄のシグナルは20営業日あける（続けて出たものは最初の1回だけ）
 
 
@@ -244,18 +248,18 @@ def first_moves(df: pd.DataFrame, bench: pd.Series) -> dict:
     return {k: x.fillna(False).to_numpy(bool) for k, x in (("S12", s12), ("R200", r200), ("RSL", rslead), ("PP", pocket))}
 
 
-def trade(o, h, l, c, ma25, i: int, stop: float) -> tuple[float, int, str]:
-    """i 日目の終値で買い、損切り・25日線割れ・最長60日で売る。（損益%、保有日数、理由）"""
+def trade(o, h, l, c, ma, i: int, stop: float, cap: int | None = None) -> tuple[float, int, str]:
+    """i 日目の終値で買い、損切りか ma の終値割れで売る。cap は保有日数の上限（なければデータの最後の日の値で評価）。"""
     e = c[i]
-    end = min(len(c) - 1, i + HOLD)
+    end = len(c) - 1 if cap is None else min(len(c) - 1, i + cap)
     for j in range(i + 1, end + 1):
         if o[j] <= stop:
             return (o[j] / e - 1) * 100, j - i, "stop"
         if l[j] <= stop:
             return (stop / e - 1) * 100, j - i, "stop"
-        if c[j] < ma25[j]:
-            return (c[j] / e - 1) * 100, j - i, "ma25"
-    return (c[end] / e - 1) * 100, end - i, "time"
+        if c[j] < ma[j]:
+            return (c[j] / e - 1) * 100, j - i, "ma"
+    return (c[end] / e - 1) * 100, end - i, "end"
 
 
 def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, bench_c: pd.Series, rs: dict, fins: dict) -> list[dict]:
@@ -274,32 +278,41 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
     lo_prev = f["lo"].shift(1).to_numpy(float)
     lo15 = g["Low"].astype(float).rolling(15).min().shift(1).to_numpy(float)
     ch, cn = cup.signals(g)                      # カップウィズハンドル／ハンドルを待たない上抜け（値は損切りの基準になる安値）
+    line = {n: g["Close"].astype(float).rolling(n).mean().to_numpy(float) for n in (75, 200)}
+    gv = {f"G{n}{x}": s for n in line for x, s in granville.laws(g, n).items()}
+    vx = (g["Volume"].astype(float) / g["Volume"].astype(float).rolling(50).mean().shift(1)).to_numpy(float)
+    spin = pd.Timestamp(SPINOFF[code]) if code in SPINOFF else None
     mask = lambda d: np.isin(np.arange(len(g)), list(d))
-    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), ("G1", granville.frame(g)["sig"].to_numpy(bool)), ("CH", mask(ch)), ("CN", mask(cn)), *fm.items()):
-        last = -10 ** 9
+    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), ("G1", granville.frame(g)["sig"].to_numpy(bool)), ("CH", mask(ch)), ("CN", mask(cn)), *fm.items(), *gv.items()):
+        last, out_at = -10 ** 9, -1
+        ma = line[int(kind[1:-1])] if kind in gv else ma25
         for i in np.flatnonzero(sig):
-            if i - last < GAP or i >= len(c) - 1:
+            if i - last < GAP or i <= out_at or i >= len(c) - 1:
                 continue
             last = i
             if dates[i] < t_from:
                 continue
             base_lo = (lo_prev[i] if kind == "B" else ch[i] if kind == "CH" else cn[i] if kind == "CN" else lo15[i])
             stop = max(c[i] * 0.92, base_lo * 0.99) if base_lo == base_lo else c[i] * 0.92
-            stop = min(stop, c[i] * 0.995)
-            r, held, why = trade(o, h, l, c, ma25, i, stop)
+            stop = c[i] * 0.92 if kind in gv else min(stop, c[i] * 0.995)
+            r, held, why = trade(o, h, l, c, ma, i, stop)
+            r60, held60, why60 = trade(o, h, l, c, ma, i, stop, CAP)
+            if kind in gv:
+                out_at = i + held
             d = dates[i]
+            if spin is not None and d < spin <= dates[i + held]:
+                continue
             r20 = (c[min(i + 20, len(c) - 1)] / c[i] - 1) * 100
             bc = bench_c.reindex([d]).iloc[0] if d in bench_c.index else np.nan
             bi = bench_c.index.get_indexer([d])[0]
             b20 = (bench_c.iloc[min(bi + 20, len(bench_c) - 1)] / bc - 1) * 100 if bi >= 0 and bc == bc else np.nan
-            bh = np.nan                          # 同じ日に買って同じ日に売った TOPIX 連動ETF
-            xi = bench_c.index.get_indexer([dates[i + held]])[0]
-            if bi >= 0 and xi >= 0:
-                bh = (bench_c.iloc[xi] / bc - 1) * 100
+            def bh(n):                           # 同じ日に買って同じ日に売った TOPIX 連動ETF
+                xi = bench_c.index.get_indexer([dates[i + n]])[0]
+                return (bench_c.iloc[xi] / bc - 1) * 100 if bi >= 0 and xi >= 0 else np.nan
             fu = fund_at(fins.get(code), d)
             rk = float(rsc.get(d, np.nan))
             row = {"kind": kind, "code": code, "date": d, "ret": r, "held": held, "why": why, "r20": r20, "b20": b20,
-                   "ex": r - bh, "rs": rk, "mkt": bool(bench_up.get(d, False)),
+                   "ex": r - bh(held), "ret60": r60, "held60": held60, "why60": why60, "ex60": r60 - bh(held60), "volX": vx[i], "rs": rk, "mkt": bool(bench_up.get(d, False)),
                    "good": bool((fu.get("qEpsYoY") or 0) > 0 or fu.get("npNote") == "黒字転換"), "hasFund": bool(fu)}
             row["score"] = app_score(g, i, bench_c, rk, fu) if kind == "A" and rk >= 70 else None
             out.append(row)
@@ -337,12 +350,14 @@ def stats(t: pd.DataFrame) -> dict | None:
             "r20": rd(t["r20"].mean(), 2), "b20": rd(t["b20"].mean(), 2)}
 
 
-SIGNS = [("CH", "カップウィズハンドル（ハンドルの上抜け）"), ("CN", "カップ（ハンドルを待たずに上抜け）"), ("B", "B 底打ち反転（出来高1.4倍）"), ("G1", "グランビル転換（75日線）"), ("S12", "ステージ1→2（150日線の上抜け）"), ("R200", "200日線の回復"),
+SIGNS = [("CH", "カップウィズハンドル（ハンドルの上抜け）"), ("CN", "カップ（ハンドルを待たずに上抜け）"), ("B", "B 底打ち反転（出来高1.4倍）"), ("G75T", "グランビル① 転換（75日線）"), ("G75D", "グランビル② 一時割れから回復（75日線）"), ("G75R", "グランビル③ 線の手前で反発（75日線）"),
+         ("G200T", "グランビル① 転換（200日線）"), ("G200D", "グランビル② 一時割れから回復（200日線）"), ("G200R", "グランビル③ 線の手前で反発（200日線）"),
+         ("G1", "グランビル転換・旧版（75日線・出来高1.5倍・25日線割れで売り）"), ("S12", "ステージ1→2（150日線の上抜け）"), ("R200", "200日線の回復"),
          ("RSL", "RSラインの先行"), ("PP", "ポケットピボット（底から）"), ("A", "A 上昇トレンド中のブレイク")]
 
 
 def summarize(tr: list[dict], p_to: str) -> dict:
-    res = {"v": 2, "from": FROM, "to": p_to, "mid": MID, "updated": datetime.now(JST).isoformat(timespec="minutes"), "signs": []}
+    res = {"v": 3, "from": FROM, "to": p_to, "mid": MID, "updated": datetime.now(JST).isoformat(timespec="minutes"), "signs": []}
     t = pd.DataFrame(tr)
     if t.empty:
         return res
@@ -355,6 +370,9 @@ def summarize(tr: list[dict], p_to: str) -> dict:
         rs, good = x["rs"] >= 70, x["good"]
         rows = [("絞り込みなし", x), ("RS70以上", x[rs]), ("増益・黒字転換", x[good]), ("両方", x[rs & good]),
                 ("両方＋地合い上昇", x[rs & good & x["mkt"]])]
+        if kind.startswith(("G75", "G200")):
+            rows.append(("出来高1.5倍以上", x[x["volX"] >= 1.5]))
+        rows.append(("比較：60日で売る", x.assign(ret=x["ret60"], held=x["held60"], why=x["why60"], ex=x["ex60"])))
         if kind == "A":
             sc = pd.to_numeric(x["score"])
             rows += [("アプリ45点以上", x[sc >= 45]), ("アプリ60点以上", x[sc >= 60])]

@@ -45,3 +45,26 @@ def today(df: pd.DataFrame) -> dict | None:
     stop = c * 0.92 if pd.isna(f["lo"]) else max(c * 0.92, float(f["lo"]) * 0.99)   # バックテストの損切りと同じ
     return {"ma": round(float(f["ma"]), 1), "over": round((c / float(f["ma"]) - 1) * 100, 1),
             "volX": round(float(f["volX"]), 2), "stop": round(min(stop, c * 0.995), 1)}
+
+
+def laws(df: pd.DataFrame, n: int) -> dict:
+    """
+    グランビルの買い3法則（n日線、バックテスト用。出来高や長期トレンドの条件は付けない）。
+      T 転換 ：下向き・横ばいだった線が下げ止まり、しばらく線の下にいた株価が終値で上抜け
+      D 回復 ：上向きの線を一時的に割った株価が、終値で線の上に戻る
+      R 反発 ：上向きの線の上から3%以内まで下げ、線を割らずに、前日の高値を超えて陽線で引ける
+    """
+    o, h, l, c, v = (df[k].astype(float) for k in ("Open", "High", "Low", "Close", "Volume"))
+    m = c.rolling(n).mean()
+    k = 10 if n <= 100 else 20                           # 線の向きを見る間隔
+    rising = (m > m.shift(k)) & (m.shift(k) > m.shift(2 * k))
+    was_flat = m.shift(k) <= m.shift(3 * k) * FLAT
+    held_up = m >= m.shift(5) * 0.999
+    cross = (c > m) & (c.shift(1) <= m.shift(1))
+    below = (c < m).astype(float).shift(1).rolling(20).sum()
+    liquid = (c * v).rolling(20).mean() >= MIN_TURNOVER
+    dist = c / m - 1
+    bounce = (rising & (dist.rolling(10).min() > 0) & ((l / m - 1).rolling(5).min() <= 0.03) & (dist <= 0.08)
+              & (dist.shift(1).rolling(40).max() >= 0.08) & (c > o) & (c > h.shift(1)))
+    sigs = {"T": was_flat & ~rising & held_up & cross & (below >= 15), "D": rising & cross & (below <= 10), "R": bounce}
+    return {x: (s & liquid).fillna(False).to_numpy(bool) for x, s in sigs.items()}
