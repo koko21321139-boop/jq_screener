@@ -474,7 +474,8 @@ function bView() {
   const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
   if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView();
   brk.sort((a, b) => (b.b.volX ?? 0) - (a.b.volX ?? 0)); stp.sort((a, b) => a.b.toPivot - b.b.toPivot);
-  return `<div class="sec">今日のブレイク（${brk.length}）</div>${brk.map(bRow).join('') || '<div class="empty">ありません</div>'}
+  const cp = BBT?.signs?.length ? '<div class="copybar"><button class="copybtn" data-copy="bt">バックテストの全結果をコピー</button></div>' : '';
+  return `${cp}<div class="sec">今日のブレイク（${brk.length}）</div>${brk.map(bRow).join('') || '<div class="empty">ありません</div>'}
     <div class="sec">待機：ピボットまで3%以内（${stp.length}）</div>${stp.slice(0, state.limit).map(bRow).join('') || '<div class="empty">ありません</div>'}
     ${stp.length > state.limit ? `<button class="more" id="more">さらに表示（残り${stp.length - state.limit}）</button>` : ''}
     <p class="note">B は、20%以上下げたあと底を固めた銘柄が、15日間の小さなもみ合い（安値の切り上げ・値幅18%以内で縮小・出来高の減少・10日線上向き・25日線の上）を、出来高1.4倍以上で上抜けたものです。まだ長期の上昇トレンドではないので、ミネルヴィニのやり方では「買わない場所」にあたります。上に200日線や過去の高値帯（戻り売り）が近い銘柄は伸びにくいので、「200日線まで」「52週高値まで」の余地を確認してください。</p>
@@ -652,16 +653,23 @@ function toast(msg) {
   if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
   t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1800);
 }
+// バックテストの集計だけを文字にする（銘柄名・コードは入れない）
+function btText() {
+  const f = v => v ?? '-';
+  return [`初動のバックテスト ${BBT.from}〜${BBT.to}（前半・後半の境目 ${BBT.mid}、計算 ${BBT.updated}）`,
+    '条件|件数|勝率%|平均%|PF|対TOPIX%|前半%|後半%|平均の負け%|最大の負け%|平均保有日',
+    ...BBT.signs.flatMap(g => ['', `■${g.label}`, ...g.rows.map(x => [x.name, x.n, x.win, x.mean, x.pf, x.ex, x.h1, x.h2, x.avgLoss, x.worst, x.held].map(f).join('|'))])].join('\n');
+}
 async function copyList(kind) {
-  const arr = state.current || [];
-  const text = arr.map(i => kind === 'name' ? `${i.code}\t${i.name}` : i.code).join('\n');
+  const arr = state.current || [], bt = kind === 'bt';
+  const text = bt ? btText() : arr.map(i => kind === 'name' ? `${i.code}\t${i.name}` : i.code).join('\n');
   try { await navigator.clipboard.writeText(text); }
   catch {   // 古いブラウザ向けの予備
     const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
     document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove();
     if (!ok) { toast('コピーできませんでした'); return; }
   }
-  toast(`${arr.length}銘柄をコピーしました`);
+  toast(bt ? 'バックテストの結果をコピーしました' : `${arr.length}銘柄をコピーしました`);
 }
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-copy]');
