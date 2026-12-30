@@ -191,14 +191,14 @@ def main():
     if screen and screen.get("cupOn") and screen.get("asof") != prev.get("asof"):
         excl = excluded()
         cups = sorted([i for i in screen.get("items", []) if i.get("cup") and (i.get("rs") or 0) >= CUP_RS
-                       and i.get("code") not in excl], key=lambda i: -i["rs"])
+                       and i.get("code") not in excl], key=lambda i: (not i["cup"].get("good"), -i["rs"]))
         old = set(prev.get("cup", []))
         brk = [i for i in cups if i["cup"]["stage"] == "break"]
         new = [i for i in cups if i["cup"]["stage"] == "handle" and i["code"] not in old]
 
         def row(i):
             k, d = i["cup"], days_to(i)
-            return (f"{i['name']}（{i['code']}）RS{round(i['rs'])}　買い {money(k['pivot'])} / 損切り {money(k['stop'])}"
+            return (f"{'◎増益 ' if k.get('good') else ''}{i['name']}（{i['code']}）RS{round(i['rs'])}　買い {money(k['pivot'])} / 損切り {money(k['stop'])}"
                     + (f"　⚠決算まで{d}日" if d is not None and 0 <= d <= 14 else "") + jq_note(i))
         lines = []
         for head, xs in (("【ハンドルを上抜け】", brk), ("【ハンドル形成中：上抜けを待つ】", new)):
@@ -207,6 +207,9 @@ def main():
                 if len(xs) > MAX_LINES:
                     lines.append(f"ほか{len(xs) - MAX_LINES}銘柄")
         if lines:
+            mstate = (screen.get("market") or {}).get("state", "")
+            if mstate and mstate != "上昇トレンド":
+                lines.append(f"※地合いは「{mstate}」。弱い年は過去の検証でも負けが多い形です。少額で、損切りを徹底。")
             send(f"{FLAG} ☕ カップ：上抜け{len(brk)}・形成中{len(new)}", "\n".join(lines), "")
         state["cup"] = [i["code"] for i in cups if i["cup"]["stage"] == "handle"]
 

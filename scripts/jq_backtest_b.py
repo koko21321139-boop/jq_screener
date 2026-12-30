@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import brev
 import climax
 import cup
+import bases
 import granville
 import jq_api
 import jq_crypto
@@ -283,13 +284,14 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
     lo_prev = f["lo"].shift(1).to_numpy(float)
     lo15 = g["Low"].astype(float).rolling(15).min().shift(1).to_numpy(float)
     ch, cn = cup.signals(g)                      # カップウィズハンドル／ハンドルを待たない上抜け（値は損切りの基準になる安値）
+    bs = bases.signals(g)                        # オニール流のベース8つ（bases.py。値は損切りの基準になる安値）
     line = {n: g["Close"].astype(float).rolling(n).mean().to_numpy(float) for n in (50, 75, 200)}
     gv = {f"G{n}{x}": s for n in (75, 200) for x, s in granville.laws(g, n).items()}
     vx = (g["Volume"].astype(float) / g["Volume"].astype(float).rolling(50).mean().shift(1)).to_numpy(float)
     clx = climax.signals(g).to_numpy(bool)
     spin = pd.Timestamp(SPINOFF[code]) if code in SPINOFF else None
     mask = lambda d: np.isin(np.arange(len(g)), list(d))
-    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), ("G1", granville.frame(g)["sig"].to_numpy(bool)), ("CH", mask(ch)), ("CN", mask(cn)), *fm.items(), *gv.items()):
+    for kind, sig in (("B", f["brk"].to_numpy(bool)), ("A", fa.to_numpy(bool)), ("G1", granville.frame(g)["sig"].to_numpy(bool)), ("CH", mask(ch)), ("CN", mask(cn)), *((k, mask(x)) for k, x in bs.items()), *fm.items(), *gv.items()):
         last, out_at = -10 ** 9, -1
         ma = line[int(kind[1:-1])] if kind in gv else ma25
         for i in np.flatnonzero(sig):
@@ -298,7 +300,7 @@ def one_stock(code: str, g: pd.DataFrame, stocks: set, bench_up: pd.Series, benc
             last = i
             if dates[i] < t_from:
                 continue
-            base_lo = (lo_prev[i] if kind == "B" else ch[i] if kind == "CH" else cn[i] if kind == "CN" else lo15[i])
+            base_lo = (lo_prev[i] if kind == "B" else ch[i] if kind == "CH" else cn[i] if kind == "CN" else bs[kind][i] if kind in bs else lo15[i])
             stop = max(c[i] * 0.92, base_lo * 0.99) if base_lo == base_lo else c[i] * 0.92
             stop = c[i] * 0.92 if kind in gv else min(stop, c[i] * 0.995)
             r, held, why = trade(o, h, l, c, ma, i, stop)
@@ -363,7 +365,8 @@ def stats(t: pd.DataFrame) -> dict | None:
             "r20": rd(t["r20"].mean(), 2), "b20": rd(t["b20"].mean(), 2)}
 
 
-SIGNS = [("CH", "カップウィズハンドル（ハンドルの上抜け）"), ("CN", "カップ（ハンドルを待たずに上抜け）"), ("B", "B 底打ち反転（出来高1.4倍）"), ("G75T", "グランビル① 転換（75日線）"), ("G75D", "グランビル② 一時割れから回復（75日線）"), ("G75R", "グランビル③ 線の手前で反発（75日線）"),
+SIGNS = [("CH", "カップウィズハンドル（ハンドルの上抜け）"), ("CN", "カップ（ハンドルを待たずに上抜け）"), *((k, f"ベース：{v}") for k, v in bases.NAMES.items()),
+         ("B", "B 底打ち反転（出来高1.4倍）"), ("G75T", "グランビル① 転換（75日線）"), ("G75D", "グランビル② 一時割れから回復（75日線）"), ("G75R", "グランビル③ 線の手前で反発（75日線）"),
          ("G200T", "グランビル① 転換（200日線）"), ("G200D", "グランビル② 一時割れから回復（200日線）"), ("G200R", "グランビル③ 線の手前で反発（200日線）"),
          ("G1", "グランビル転換・旧版（75日線・出来高1.5倍・25日線割れで売り）"), ("S12", "ステージ1→2（150日線の上抜け）"), ("R200", "200日線の回復"),
          ("RSL", "RSラインの先行"), ("PP", "ポケットピボット（底から）"), ("A", "A 上昇トレンド中のブレイク")]

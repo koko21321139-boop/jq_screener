@@ -36,7 +36,7 @@ class Bars:
         self.turn = (c * v).rolling(20).mean().to_numpy()
 
 
-def _cup(b: Bars, r: int) -> dict | None:
+def _cup(b: Bars, r: int, depth_ok: tuple = DEPTH, low_share: float = 0.20) -> dict | None:
     """右の高値が r 日目のときの、カップ本体の判定。"""
     lo_i = max(0, r - CUP_MAX)
     if r - lo_i < CUP_MIN + 1:
@@ -49,16 +49,16 @@ def _cup(b: Bars, r: int) -> dict | None:
     low_i = left + int(np.argmin(b.l[left:r + 1]))
     low = b.l[low_i]
     depth = 1 - low / top
-    if not DEPTH[0] <= depth <= DEPTH[1]:
+    if not depth_ok[0] <= depth <= depth_ok[1]:
         return None
     if top < 1.3 * b.l[max(0, left - 120):left].min():
         return None
-    if (b.c[left:r + 1] <= low + (top - low) / 3).mean() < 0.20:
+    if (b.c[left:r + 1] <= low + (top - low) / 3).mean() < low_share:
         return None
     return {"left": left, "top": top, "low": low, "depth": depth, "days": n}
 
 
-def handle(b: Bars, e: int) -> dict | None:
+def handle(b: Bars, e: int, depth_ok: tuple = DEPTH, low_share: float = 0.20) -> dict | None:
     """e 日目の時点で、カップ＋ハンドルの形がそろっているか。"""
     if e < 200 or not b.turn[e] >= MIN_TURNOVER or not b.c[e] > b.ma200[e]:
         return None
@@ -71,7 +71,7 @@ def handle(b: Bars, e: int) -> dict | None:
     hl = b.l[r + 1:e + 1].min()
     if not HANDLE_DROP[0] <= 1 - hl / piv <= HANDLE_DROP[1] or not b.v[r + 1:e + 1].mean() < b.v50[e]:
         return None
-    cup = _cup(b, r)
+    cup = _cup(b, r, depth_ok, low_share)
     if not cup or not RIM[0] <= piv / cup["top"] <= RIM[1] or hl < (cup["top"] + cup["low"]) / 2:
         return None
     return {**cup, "pivot": piv, "hLow": hl, "hDays": k, "hDrop": 1 - hl / piv}

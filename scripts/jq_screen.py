@@ -217,6 +217,7 @@ def main():
 
     # 仕上げ：C・A を J-Quants の計算に置き換え（年間の伸びは分割の影響がない純利益で）、予想修正などを足す
     sj = json.loads((WORK / "screen.json").read_text(encoding="utf-8"))
+    import bases
     import brev
     import climax
     import cup
@@ -224,6 +225,20 @@ def main():
     bad = {}
     for it in sj.get("items", []):
         df = prices.get(f"{it['code']}.T")
+        if df is not None:                            # オニール流のベース8つ（bases.py）
+            try:
+                bl = bases.today(df)
+            except Exception as ex:
+                bl = []
+                bad[type(ex).__name__] = bad.get(type(ex).__name__, 0) + 1
+            if bl:
+                f = calc(it["code"])
+                it["bases"] = bl
+                it["good"] = bool((f.get("qEpsYoY") or 0) > 0 or f.get("npNote") == "黒字転換") if f else None
+                it["vol50"] = round(float(df["Volume"].iloc[-50:].mean()))
+                if "cs" not in it:
+                    it["jq"] = {x: f.get(x) for x in ("rev", "fcNpYoY", "fcFY", "period", "lastDisc", "npNote")}
+                    it["fund"] = {"nextEarnings": nxt.get(it["code"])}
         if df is not None and len(df) >= 180:         # バイクラの確定（climax.py）：直近5営業日に出ていれば日付を付ける
             try:
                 q = climax.signals(df.iloc[-260:]).iloc[-5:]
@@ -279,9 +294,10 @@ def main():
         if df is not None:                            # 場中のブレイク通知（jq_intraday.py）で出来高のペースを見るため
             it["vol50"] = round(float(df["Volume"].iloc[-50:].mean()))
     if bad:
-        log(f"  カップ・バイクラの判定ができない銘柄：{bad}")
+        log(f"  カップ・ベース・バイクラの判定ができない銘柄：{bad}")
     sj["cupOn"] = True
     sj["granvilleOn"] = True
+    sj["basesOn"] = True
     sj["source"] = "J-Quants"
     (WORK / "screen.json").write_text(json.dumps(sj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     seal_work()

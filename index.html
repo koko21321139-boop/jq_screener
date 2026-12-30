@@ -137,7 +137,7 @@ input[type=search]{width:100%;font:inherit;padding:9px 11px;border:1px solid var
     <button class="tab" role="tab" data-tab="pass">通過<span class="n" id="n-pass"></span></button>
     <button class="tab" role="tab" data-tab="near">あと一歩<span class="n" id="n-near"></span></button>
     <button class="tab" role="tab" data-tab="brev">底打ち<span class="n" id="n-brev"></span></button>
-    <button class="tab" role="tab" data-tab="cup">カップ<span class="n" id="n-cup"></span></button>
+    <button class="tab" role="tab" data-tab="cup">ベース<span class="n" id="n-cup"></span></button>
     <button class="tab" role="tab" data-tab="sector">業種</button>
     <button class="tab" role="tab" data-tab="oversold">売られすぎ</button>
     <button class="tab" role="tab" data-tab="market">地合い</button>
@@ -502,7 +502,43 @@ function cupRow(i) {
       <span>カップ<b>${k.weeks}週・深さ${k.depth}%</b></span><span>ハンドル<b>${k.hDays}日・-${k.hDrop}%</b></span></div>
     ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
 }
+// オニール流のベース8つ（scripts/bases.py）
+const BASE = { DB: ['ダブルボトム', 'W字の底。間の山を上抜けたら買い場'], SA: ['ソーサー', '浅い皿＋ハンドル。ハンドルの高値が買い場'],
+  FB: ['フラットベース', '5週以上、15%以内の横ばい。上端が買い場'], SQ: ['スクエアボックス', '4〜7週、10〜15%の箱。上端が買い場'],
+  AB: ['上昇ベース', '押しを3回こなす階段型。3つ目の高値が買い場'], HF: ['ハイタイトフラッグ', '8週で2倍のあとの浅い旗。まれな形'],
+  T3: ['3週タイト', '週の終値が3週続けて1.5%以内。買い増し向き'], SS: ['ショートストローク', '急伸した翌週に小休止。買い増し向き'] };
+function baseRow([i, k]) {
+  const st = stars.has(i.code), d = daysTo(i), best = i.good === true && i.rs >= 70;
+  const tags = [clxPill(i), k.stage === 'break' ? '<span class="pill hot">上抜け</span>' : '<span class="pill">形成中</span>',
+    best ? '<span class="pill ok">RS70以上＋増益</span>' : i.good && '<span class="pill ok">増益</span>', i.good === false && '<span class="pill">増益でない</span>',
+    i.rs < 70 && '<span class="pill warn">RS70未満</span>', DISC.dilution?.[i.code] && '<span class="pill warn">⚠ 増資等の届出</span>',
+    d != null && d >= 0 && d <= 14 && `<span class="pill warn">決算まで${d}日</span>`].filter(Boolean).join('');
+  return `<div class="os-row"><div class="top"><span class="name">${esc(i.name)}</span><span class="code">${esc(i.code)}</span>
+      <span class="meta">${esc(i.sector)}</span>
+      <button class="star" data-star="${esc(i.code)}" aria-pressed="${st}" aria-label="ウォッチ">${st ? '★' : '☆'}</button></div>
+    <div class="os-nums"><span>株価<b>${yen(i.close)}</b></span><span>RS<b>${i.rs ?? '—'}</b></span>
+      <span>買い場<b>${yen(k.pivot)}</b></span><span>${k.stage === 'break' ? '買い場から' : '買い場まで'}<b>${sgn(k.stage === 'break' ? (i.close / k.pivot - 1) * 100 : k.toPivot, 1)}</b></span>
+      <span>損切り目安<b>${yen(k.stop)}</b></span><span>出来高<b>${k.volX}倍</b></span>
+      <span>期間<b>${Math.max(1, Math.round(k.days / 5))}週</b></span><span>深さ<b>${k.depth}%</b></span></div>
+    <div class="tags">${tags}</div></div>`;
+}
+function basesView() {
+  if (!D.basesOn) return '<div class="sec">そのほかの形</div><div class="empty">次回のスクリーニングから表示されます</div>';
+  const all = D.items.filter(i => i.bases && !DISC.tob?.[i.code]).flatMap(i => i.bases.map(k => [i, k]));
+  const key = ([i, k]) => (k.stage === 'break' ? 2000 : 0) + (i.good === true && i.rs >= 70 ? 1000 : 0) + (i.rs ?? 0);
+  const okRow = x => x.n >= 100 && x.h1 > 0 && x.h2 > 0 && x.ex > 0;
+  return Object.entries(BASE).map(([id, [name, desc]]) => {
+    const xs = all.filter(x => x[1].k === id).sort((a, b) => key(b) - key(a)), g = BBT?.signs?.find(s => s.key === id);
+    const r = g?.rows.find(x => x.name === '絞り込みなし');
+    const res = !r ? '成績は未検証' : r.n < 5 ? `過去${r.n}件のみ・検証できず` : `過去${r.n}件・平均${sgn(r.mean, 2)}・PF${r.pf ?? '—'}${okRow(r) ? '（◎目安を満たす）' : r.n < 100 ? '（件数が少なく判断できず）' : '（目安に届かず）'}`;
+    return `<details class="card" ${xs.length && xs.some(x => x[1].stage === 'break') ? 'open' : ''}><summary><b>${name}（${xs.length}）</b> <span class="meta">${desc}</span><br><span class="meta">${res}</span></summary>${xs.slice(0, 15).map(baseRow).join('') || '<div class="empty">ありません</div>'}${xs.length > 15 ? `<p class="note">ほか${xs.length - 15}銘柄（RSの高い順に15銘柄まで表示）</p>` : ''}</details>`;
+  }).join('');
+}
 function cupView() {
+  return `<div class="sec">カップウィズハンドル</div>${cupPart()}<div class="sec">そのほかの形（検証中・通知なし）</div>${basesView()}
+    <p class="note">終値が買い場を超えて+5%以内、出来高が50日平均の1.4倍以上、当日の値幅の上半分で引けたら「上抜け」です。「形成中」は買い場まで5%以内の銘柄です。1つの銘柄が2つの形に当たることもあります。◎の目安は「100件以上・前半も後半もプラス・TOPIXを上回る」です。</p>`;
+}
+function cupPart() {
   if (!D.cupOn) return '<div class="empty">カップの判定は、次回のスクリーニングから表示されます</div>';
   const all = D.items.filter(i => i.cup && !DISC.tob?.[i.code]).sort((a, b) => cupBest(b) - cupBest(a) || (b.rs ?? 0) - (a.rs ?? 0));
   const brk = all.filter(i => i.cup.stage === 'break'), hd = all.filter(i => i.cup.stage === 'handle');
@@ -615,7 +651,7 @@ function render() {
   const pass = D.items.filter(i => i.ttPass === 8), near = D.items.filter(i => i.ttPass === 7);
   $('#n-pass').textContent = pass.length; $('#n-near').textContent = near.length;
   $('#n-brev').textContent = D.items.filter(i => i.b || i.g).length;
-  $('#n-cup').textContent = D.items.filter(i => i.cup).length;
+  $('#n-cup').textContent = D.items.filter(i => i.cup || i.bases).length;
   const ms = D.market?.state || '不明';
   $('#sub').innerHTML = `${D.asof.replaceAll('-', '/')} 終値・${D.count}銘柄　地合い <span class="mkt ${ms === '上昇トレンド' ? 'good' : ms.startsWith('注意') ? 'warn' : 'bad'}">${esc(ms)}</span>`;
   if (state.tab === 'pass') m.innerHTML = sigBanner() + top3(pass) + list(pass);

@@ -98,7 +98,7 @@ def watchlist(sj: dict) -> list[dict]:
         note = notify.jq_note(i) + (f"　⚠決算まで{d}日" if d is not None and 0 <= d <= 14 else "")
         cups.append({**i, "pivot": k["pivot"], "_score": notify.long_score(i) or 0, "_stop": k["stop"],
                      "_note": note, "_cup": True})
-    cups.sort(key=lambda x: -x["rs"])
+    cups.sort(key=lambda x: (not x["cup"].get("good"), -x["rs"]))
     cups = cups[:MAX_WATCH // 2]
     codes = {x["code"] for x in cups}
     return cups + [x for x in out if x["code"] not in codes][:MAX_WATCH - len(cups)]
@@ -226,10 +226,11 @@ def main():
     if not hits:
         return
 
-    hits.sort(key=lambda h: -h[0]["_score"])
+    hits.sort(key=lambda h: (not h[0].get("_cup"), not (h[0].get("cup") or {}).get("good"), -h[0]["_score"]) if h[0].get("_cup")
+              else (True, True, -h[0]["_score"]))      # カップ（増益が先）→ 通常の候補（点数順）
     lines = []
     for i, q, j in hits[:8]:
-        lines.append(f"{i['code']} {i['name']}（{'☕カップ・RS' + str(round(i['rs'])) if i.get('_cup') else str(i['_score']) + '点'}）{i['_note']}\n"
+        lines.append(f"{i['code']} {i['name']}（{('◎増益・' if i['cup'].get('good') else '') + '☕カップ・RS' + str(round(i['rs'])) if i.get('_cup') else str(i['_score']) + '点'}）{i['_note']}\n"
                      f"　{round(q['last']):,}円＝ピボット{j['over']:+.1f}%・出来高ペース{j['pace']:.1f}倍"
                      f"・損切り{round(i['_stop']):,}円")
     t = max(q["time"] for _, q, _ in hits)
