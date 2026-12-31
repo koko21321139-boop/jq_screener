@@ -3,7 +3,8 @@
 
 自動実行（スクリーニング・地合い回復の合図・ショート）が終わるたびに動き、
 前回からの変化があったときだけ通知する。
-  - 総合スコア45点以上の買い候補に、新しい銘柄が入った
+  - カップウィズハンドル（RS70以上）と、ダブルボトム（RS70以上＋増益）の形成中・上抜け
+    （総合スコア45点以上の通知は SCORE_NOTIFY=False で停止中）
   - 地合い回復の合図（フォロースルーデー）が点灯した／消えた／安値更新で数え直しになった
   - ショートの「買い戻しを検討」の警告が出た（日本版のみ）
 
@@ -32,6 +33,15 @@ APP_URL = os.environ.get("APP_URL", "")
 STOP_MODE = os.environ.get("STOP_MODE", "atr")        # atr＝銘柄ごとのATR幅（日本版）／fix8＝8%固定（米国版）
 CURRENCY = os.environ.get("CURRENCY", "JPY")
 GOOD, RS_MIN, MAX_LINES = 45, 80, 6
+
+
+def double_bottoms(screen: dict, excl) -> list:
+    """通知するダブルボトム（銘柄, 形）。検証で成績が良かった RS70以上＋増益・黒字転換だけ。"""
+    return [(i, k) for i in screen.get("items", []) if i.get("good") and (i.get("rs") or 0) >= CUP_RS and i.get("code") not in excl
+            for k in i.get("bases") or [] if k["k"] == "DB"]
+
+
+SCORE_NOTIFY = False   # 総合スコアの通知は停止（10年検証で、45点以上も60点以上もTOPIXとほぼ同じかそれ以下だったため）
 CUP_RS = 70           # カップウィズハンドルを知らせる RS の下限
 
 
@@ -175,7 +185,7 @@ def main():
         if screen.get("asof") != prev.get("asof"):            # 新しい日のデータのときだけ比べる
             old = set(prev.get("good", []))
             new = [(s, i) for s, i in scored if i["code"] not in old]
-            if new:
+            if new and SCORE_NOTIFY:
                 lines = [f"{i['name']}（{i['code']}）{s}点　買い {money(i['pivot'])} / 損切り {money(stop_price(i))}{jq_note(i)}"
                          for s, i in new[:MAX_LINES]]
                 if len(new) > MAX_LINES:
@@ -212,6 +222,28 @@ def main():
                 lines.append(f"※地合いは「{mstate}」。弱い年は過去の検証でも負けが多い形です。少額で、損切りを徹底。")
             send(f"{FLAG} ☕ カップ：上抜け{len(brk)}・形成中{len(new)}", "\n".join(lines), "")
         state["cup"] = [i["code"] for i in cups if i["cup"]["stage"] == "handle"]
+
+        # ---- ⑥ ダブルボトム（bases.py の8つの形のうち、10年検証で目安を満たした条件だけ：RS70以上＋増益・黒字転換） ----
+        dbs = sorted(double_bottoms(screen, excl), key=lambda x: -x[0]["rs"])
+        old = set(prev.get("db", []))
+        brk = [x for x in dbs if x[1]["stage"] == "break"]
+        new = [x for x in dbs if x[1]["stage"] == "form" and x[0]["code"] not in old]
+        lines = []
+        for head, xs in (("【間の山を上抜け】", brk), ("【形成中：買い場まで5%以内】", new)):
+            if xs:
+                lines.append(head)
+                for i, k in xs[:MAX_LINES]:
+                    d = days_to(i)
+                    lines.append(f"{i['name']}（{i['code']}）RS{round(i['rs'])}　買い {money(k['pivot'])} / 損切り {money(k['stop'])}"
+                                 + (f"　⚠決算まで{d}日" if d is not None and 0 <= d <= 14 else "") + jq_note(i))
+                if len(xs) > MAX_LINES:
+                    lines.append(f"ほか{len(xs) - MAX_LINES}銘柄")
+        if lines:
+            mstate = (screen.get("market") or {}).get("state", "")
+            if mstate and mstate != "上昇トレンド":
+                lines.append(f"※地合いは「{mstate}」。過去の検証では、弱い地合いだと成績が大きく落ちた形です。少額で、損切りを徹底。")
+            send(f"{FLAG} Ⓦ ダブルボトム：上抜け{len(brk)}・形成中{len(new)}", "\n".join(lines), "")
+        state["db"] = [i["code"] for i, k in dbs if k["stage"] == "form"]
 
     # ---- ② 地合い回復の合図 ----
     sig = load("market_signal.json", None)

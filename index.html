@@ -323,7 +323,7 @@ function longScore(i) {
   return { sc: Math.round(clamp(sc, 0, 100)), why };
 }
 
-const GOOD = 45;   // バックテストで成績が良かった点数（45点以上の帯は期待値1.0超）
+const GOOD = 45;   // 表示の区切り（10年検証では、この点数以上でも成績は良くならなかった）
 function top3(items) {
   const all = items.filter(i => i.ttPass === 8).map(i => { const r = longScore(i); return r && { i, ...r }; })
     .filter(Boolean).sort((a, b) => b.sc - a.sc);
@@ -336,14 +336,14 @@ function top3(items) {
       ${i.cs ? `<div class="why">握力（CAN-SLIM）：${csCount(i)}/7文字</div>` : ''}</div>
       <span class="sc">点<b>${sc}</b></span></div>`;
   const rest = good.slice(3);
-  return `<section class="top3"><h2>総合スコア トップ3</h2>
+  return `<section class="top3"><h2>総合スコア トップ3（参考）</h2>
     ${ranked.map(row).join('')}
     <details${rest.length ? '' : ' hidden'}><summary>${GOOD}点以上の候補をすべて見る（全${good.length}銘柄）›</summary>
       ${rest.map((x, k) => row(x, k + 3)).join('')}</details>
     ${!good.length ? `<div class="why" style="margin-top:4px">今日は${GOOD}点以上の候補がありません。</div>` : ''}
     ${ms !== '上昇トレンド' ? `<div class="warn">⚠ 地合いが「${esc(ms)}」です。オニールは上昇トレンド以外での新規買いを勧めていません。</div>` : ''}
     <div class="why" style="margin-top:4px">ミネルヴィニの重視点に沿った配点（VCP・ベースの質30／リーダー性25〈RS・RSライン〉／ブレイクの出来高15／リスクの小ささ15／業績10／ステージの若さ5）による機械的な順位です。RS 80以上で、ピボットの-3%〜+5%にいる銘柄だけが対象で、決算前14日以内（J-Quantsの決算発表予定日）、値動きが止まった銘柄、TOBの対象（金融庁EDINETの開示から自動判定）は除外しています。業績（C・A）は決算短信の数字で判定しています。</div>
-    <div class="why" style="margin-top:4px">過去のバックテストでは、点数が高いほど成績が良く（${GOOD}点以上は1回あたりの期待値が損切り幅の約1倍）、上位3つに絞るより${GOOD}点以上から幅広く選ぶほうが安定していました。</div></section>`;
+    <div class="warn">⚠ この点数は参考です。J-Quantsの検証（2018/07〜2026/12、終値で買い）では、45点以上も60点以上もTOPIXとほぼ同じかそれ以下で、点数が高いほど勝てるとは言えませんでした。通知は止めています。新しいスコアを検証中です。</div></section>`;
 }
 
 // 地合い回復の合図（フォロースルーデー）：data/market_signal.json（scripts/market_signal.py が作る）
@@ -529,13 +529,14 @@ function basesView() {
   const okRow = x => x.n >= 100 && x.h1 > 0 && x.h2 > 0 && x.ex > 0;
   return Object.entries(BASE).map(([id, [name, desc]]) => {
     const xs = all.filter(x => x[1].k === id).sort((a, b) => key(b) - key(a)), g = BBT?.signs?.find(s => s.key === id);
-    const r = g?.rows.find(x => x.name === '絞り込みなし');
+    const r = g?.rows.find(x => x.name === '絞り込みなし'), r2 = g?.rows.find(x => x.name === '両方');
+    const best = r2?.n >= 5 ? `<br>RS70以上＋増益なら${r2.n}件・平均${sgn(r2.mean, 2)}・PF${r2.pf ?? '—'}${r2.n < 100 ? '（件数不足）' : okRow(r2) ? '（◎）' : ''}` : '';
     const res = !r ? '成績は未検証' : r.n < 5 ? `過去${r.n}件のみ・検証できず` : `過去${r.n}件・平均${sgn(r.mean, 2)}・PF${r.pf ?? '—'}${okRow(r) ? '（◎目安を満たす）' : r.n < 100 ? '（件数が少なく判断できず）' : '（目安に届かず）'}`;
-    return `<details class="card" ${xs.length && xs.some(x => x[1].stage === 'break') ? 'open' : ''}><summary><b>${name}（${xs.length}）</b> <span class="meta">${desc}</span><br><span class="meta">${res}</span></summary>${xs.slice(0, 15).map(baseRow).join('') || '<div class="empty">ありません</div>'}${xs.length > 15 ? `<p class="note">ほか${xs.length - 15}銘柄（RSの高い順に15銘柄まで表示）</p>` : ''}</details>`;
+    return `<details class="card" ${xs.length && xs.some(x => x[1].stage === 'break') ? 'open' : ''}><summary><b>${name}（${xs.length}）</b> <span class="meta">${desc}</span><br><span class="meta">${res}${best}</span>${id === 'DB' ? '<br><span class="pill ok">RS70以上＋増益だけ通知あり</span>' : ''}</summary>${xs.slice(0, 15).map(baseRow).join('') || '<div class="empty">ありません</div>'}${xs.length > 15 ? `<p class="note">ほか${xs.length - 15}銘柄（RSの高い順に15銘柄まで表示）</p>` : ''}</details>`;
   }).join('');
 }
 function cupView() {
-  return `<div class="sec">カップウィズハンドル</div>${cupPart()}<div class="sec">そのほかの形（検証中・通知なし）</div>${basesView()}
+  return `<div class="sec">カップウィズハンドル</div>${cupPart()}<div class="sec">そのほかの形（通知はダブルボトムだけ）</div>${basesView()}
     <p class="note">終値が買い場を超えて+5%以内、出来高が50日平均の1.4倍以上、当日の値幅の上半分で引けたら「上抜け」です。「形成中」は買い場まで5%以内の銘柄です。1つの銘柄が2つの形に当たることもあります。◎の目安は「100件以上・前半も後半もプラス・TOPIXを上回る」です。</p>`;
 }
 function cupPart() {
