@@ -419,7 +419,7 @@ function btView() {
 }
 function bView() {
   const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
-  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView() + scoreView() + checkView();
+  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView() + scoreView() + checkView() + themeView();
   brk.sort((a, b) => (b.b.volX ?? 0) - (a.b.volX ?? 0)); stp.sort((a, b) => a.b.toPivot - b.b.toPivot);
   const cp = BBT?.signs?.length ? '<div class="copybar"><button class="copybtn" data-copy="bt">バックテストの全結果をコピー</button></div>' : '';
   return `${cp}<div class="sec">今日のブレイク（${brk.length}）</div>${brk.map(bRow).join('') || '<div class="empty">ありません</div>'}
@@ -427,7 +427,7 @@ function bView() {
     ${stp.length > state.limit ? `<button class="more" id="more">さらに表示（残り${stp.length - state.limit}）</button>` : ''}
     <p class="note">B は、20%以上下げたあと底を固めた銘柄が、15日間の小さなもみ合い（安値の切り上げ・値幅18%以内で縮小・出来高の減少・10日線上向き・25日線の上）を、出来高1.4倍以上で上抜けたものです。まだ長期の上昇トレンドではないので、ミネルヴィニのやり方では「買わない場所」にあたります。上に200日線や過去の高値帯（戻り売り）が近い銘柄は伸びにくいので、「200日線まで」「52週高値まで」の余地を確認してください。</p>
     ${gView()}
-    ${btView()}${scoreView()}${checkView()}`;
+    ${btView()}${scoreView()}${checkView()}${themeView()}`;
 }
 
 // カップウィズハンドル（scripts/cup.py）
@@ -638,6 +638,26 @@ function toast(msg) {
   t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1800);
 }
 // バックテストの集計だけを文字にする（銘柄名・コードは入れない）
+let THM = null;   // data/theme.enc.json（scripts/jq_theme.py が作る。暗号化）
+const THM_RULES = ['10テーマ中6つ以上を5営業日以内に発見', '通知が偽データの3倍以上', '5日後の成績がTOPIX超え（前半・後半・下位5%も）'];
+function themeText() {
+  if (!THM) return '';
+  const f = v => v ?? '-', T = THM, pf = (n, g) => [3, 5, 10].map(k => g[k] ? [n, k + '日', g.n, g[k].win, g[k].mean, g[k].ex, g[k].med, g[k].h1, g[k].h2, g[k].lo].map(f).join('|') : `${n}|${k}日|件数不足`);
+  return [`名前のないテーマの発見 ${T.from}〜${T.to}（費用${T.cost}%控除後、計算 ${T.updated}）`, `判定 ${T.checks.map(x => x ? '○' : '×').join('')}　発見 ${T.hits}/10、通知 ${T.alerts}件（週${T.perWeek}件、中央値${f(T.medSize)}銘柄）、偽データ ${T.fake}件`,
+    'テーマ|銘柄数|動き出し|気づいた日|遅れ(日)|群れの銘柄数|うち該当|上昇の済み%|残りの上昇%|備考', ...T.quiz.map(x => [x.name, x.n, x.start, x.found, x.lag, x.size, x.inside, x.done, x.left, [x.hit ? '○' : '×', x.note, x.wrong?.length ? '除いたコード ' + x.wrong.join(',') : ''].filter(Boolean).join(' ')].map(f).join('|')),
+    '対象|保有|件数|勝率%|平均%|対TOPIX%|中央値%|前半%|後半%|引き直し下位5%', ...pf('群れ', T.group), ...pf('群れでない強い銘柄', T.control),
+    '年|通知|偽データ|5日後の対TOPIX%', ...T.years.map(y => [y.y, y.n, y.fake, y.x5].map(f).join('|'))].join('\n');
+}
+function themeView() {
+  if (!THM) return '<div class="sec">名前のないテーマの発見</div><p class="note">Actionsの「名前のないテーマの発見（J-Quants）」を動かすと、ここに表示されます。</p>';
+  const T = THM, v = x => x == null ? '—' : sgn(x, 2), row = (n, g) => [3, 5, 10].filter(k => g[k]).map(k => `<tr><th scope="row">${n}・${k}日後</th><td>${g[k].win}%</td><td>${v(g[k].mean)}</td><td>${v(g[k].ex)}</td><td>${v(g[k].med)}</td></tr>`).join('');
+  return `<div class="sec">名前のないテーマの発見（検証）</div><div class="copybar"><button class="copybtn" data-copy="theme">この結果だけをコピー</button></div>
+    <article class="card"><p class="meta">${THM_RULES.map((n, i) => `${T.checks[i] ? '○' : '×'} ${n}`).join('<br>')}<br>通知 ${T.alerts}件（週${T.perWeek}件）・偽データ ${T.fake}件</p>
+      <table class="bt"><tr><th>答え合わせ</th><th>動き出し</th><th>遅れ</th><th>残り</th></tr>${T.quiz.map(x => `<tr><th scope="row">${x.hit ? '○' : '×'} ${esc(x.name)}</th><td>${x.start ? x.start.slice(2).replaceAll('-', '/') : '—'}</td><td>${x.lag == null ? esc(x.note || '未発見') : x.lag + '日'}</td><td>${x.left == null ? '—' : '+' + x.left + '%'}</td></tr>`).join('')}</table></article>
+    <article class="card"><table class="bt"><tr><th>売買（翌朝の始値で買い）</th><th>勝率</th><th>平均</th><th>対TOPIX</th><th>中央値</th></tr>${row('群れ', T.group)}${row('群れでない強い銘柄', T.control)}</table></article>
+    <details class="card"><summary>最近の群れ（${T.recent.length}）</summary>${T.recent.map(x => `<p class="meta"><b>${x.date.slice(2).replaceAll('-', '/')}・${x.size}銘柄</b><br>${x.codes.map(c => `${esc(c.n || c.c)}`).join('、')}</p>`).join('')}</details>
+    <p class="note">名前の一覧を使わず、値動きと売買代金だけで見つけた群れです。「残り」は、気づいた日から期間内の高値までの上昇率です。高値は後からしか分からないので、取れた利益ではありません。</p>`;
+}
 let CHK = null;   // data/check.enc.json（scripts/jq_check.py が作る。暗号化）
 function checkText() {
   if (!CHK) return '';
@@ -682,15 +702,15 @@ function btText() {
     ...BBT.signs.flatMap(g => ['', `■${g.label}`, ...g.rows.map(x => [x.name, x.n, x.win, x.mean, x.pf, x.ex, x.h1, x.h2, x.avgLoss, x.worst, x.held].map(f).join('|'))])].join('\n');
 }
 async function copyList(kind) {
-  const arr = state.current || [], bt = kind === 'bt';
-  const text = bt ? btText() + '\n' + scoreText() + '\n' + checkText() : arr.map(i => kind === 'name' ? `${i.code}\t${i.name}` : i.code).join('\n');
+  const arr = state.current || [], bt = kind === 'bt' || kind === 'theme';
+  const text = kind === 'theme' ? themeText() : bt ? btText() + '\n' + scoreText() + '\n' + checkText() : arr.map(i => kind === 'name' ? `${i.code}\t${i.name}` : i.code).join('\n');
   try { await navigator.clipboard.writeText(text); }
   catch {   // 古いブラウザ向けの予備
     const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
     document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove();
     if (!ok) { toast('コピーできませんでした'); return; }
   }
-  toast(bt ? 'バックテストの結果をコピーしました' : `${arr.length}銘柄をコピーしました`);
+  toast(bt ? '検証の結果をコピーしました' : `${arr.length}銘柄をコピーしました`);
 }
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-copy]');
@@ -723,6 +743,7 @@ async function boot() {
     try { const g = await fetch('data/backtest_b.enc.json', { cache: 'no-cache' }); BBT = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { BBT = null; }
     try { const g = await fetch('data/score.enc.json', { cache: 'no-cache' }); SCT = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { SCT = null; }
     try { const g = await fetch('data/check.enc.json', { cache: 'no-cache' }); CHK = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { CHK = null; }
+    try { const g = await fetch('data/theme.enc.json', { cache: 'no-cache' }); THM = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { THM = null; }
     try { const g = await fetch('data/signals.enc.json', { cache: 'no-cache' }); LOG = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { LOG = null; }
     try { const x = await fetch('data/exclude.json', { cache: 'no-cache' }); EXCL = x.ok ? await x.json() : {}; } catch { EXCL = {}; }
     try { const x = await fetch('data/disclosures.json', { cache: 'no-cache' }); const j = x.ok ? await x.json() : null; DISC = { tob: j?.tob || {}, dilution: j?.dilution || {} }; } catch { DISC = { tob: {}, dilution: {} }; }
