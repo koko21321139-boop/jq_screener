@@ -1,9 +1,8 @@
 """
 場中のブレイク通知（J-Quants 版・自分専用）。
 
-前日のスクリーニングでピボットの少し下にいる買い候補（総合スコアが付く銘柄）を見張り、
-場中に次の両方を満たしたら ntfy に通知する（同じ銘柄は1日1回まで）。
-カップウィズハンドルのハンドル形成中の銘柄（RS70以上）も、ハンドルの高値を買い場として一緒に見張る。
+前日のスクリーニングで形成中のカップウィズハンドル（RS70以上）とダブルボトム（RS70以上＋増益）を見張り、
+場中に次の両方を満たしたら ntfy に通知する（同じ銘柄は1日1回まで）。買い場はハンドルの高値・Wの間の山。
   - 株価：ピボットを超えて、+5% 以内（伸びきる前）
   - 出来高：今のペースで行けば、50日平均の1.5倍以上（かつ、すでに平均の25%以上できている）
 
@@ -63,7 +62,7 @@ def open_screen() -> dict:
 
 
 def watchlist(sj: dict) -> list[dict]:
-    """前日の終値がピボットの −3%〜±0 にいて、総合スコアが付く銘柄（アプリ・通知と同じ条件）。"""
+    """検証で成績が良かった2つの形で、まだ買い場を超えていない銘柄（通知と同じ条件）。"""
     WORK.mkdir(exist_ok=True)
     for name in ("exclude.json", "disclosures.json"):
         p = DATA / name
@@ -76,18 +75,7 @@ def watchlist(sj: dict) -> list[dict]:
     notify.DATA = WORK
     notify.disc.cache_clear()
     ex = notify.excluded()
-    out = []
-    for i in sj.get("items", []):
-        if i.get("code") in ex or not i.get("vol50") or not i.get("pivot") or not i.get("close"):
-            continue
-        if i["close"] > i["pivot"]:                # 前日すでに超えている銘柄は対象外（場中に新しく超えたものだけ）
-            continue
-        sc = notify.long_score(i)
-        if sc is None:
-            continue
-        out.append({**i, "_score": sc, "_stop": notify.stop_price(i), "_note": notify.jq_note(i)})
-    out.sort(key=lambda x: -x["_score"])
-    # カップウィズハンドルのハンドル形成中（RS70以上）。買い場はハンドルの高値。両方に当たる銘柄はこちらを優先
+    # カップウィズハンドルのハンドル形成中（RS70以上）。買い場はハンドルの高値
     cups = []
     for i in sj.get("items", []):
         k = i.get("cup")
@@ -96,20 +84,18 @@ def watchlist(sj: dict) -> list[dict]:
             continue
         d = notify.days_to(i)
         note = notify.jq_note(i) + (f"　⚠決算まで{d}日" if d is not None and 0 <= d <= 14 else "")
-        cups.append({**i, "pivot": k["pivot"], "_score": notify.long_score(i) or 0, "_stop": k["stop"],
-                     "_note": note, "_cup": True, "_good": bool(k.get("good")), "_label": "☕カップ"})
+        cups.append({**i, "pivot": k["pivot"], "_stop": k["stop"],
+                     "_note": note, "_good": bool(k.get("good")), "_label": "☕カップ"})
     have = {x["code"] for x in cups}
     for i, k in notify.double_bottoms(sj, ex):             # ダブルボトム（RS70以上＋増益）。買い場はWの間の山
         if k["stage"] != "form" or i["code"] in have or not i.get("vol50") or i["close"] > k["pivot"]:
             continue
         d = notify.days_to(i)
         note = notify.jq_note(i) + (f"　⚠決算まで{d}日" if d is not None and 0 <= d <= 14 else "")
-        cups.append({**i, "pivot": k["pivot"], "_score": notify.long_score(i) or 0, "_stop": k["stop"],
-                     "_note": note, "_cup": True, "_good": True, "_label": "Ⓦダブルボトム"})
+        cups.append({**i, "pivot": k["pivot"], "_stop": k["stop"],
+                     "_note": note, "_good": True, "_label": "Ⓦダブルボトム"})
     cups.sort(key=lambda x: (not x["_good"], -x["rs"]))
-    cups = cups[:MAX_WATCH // 2]
-    codes = {x["code"] for x in cups}
-    return cups + [x for x in out if x["code"] not in codes][:MAX_WATCH - len(cups)]
+    return cups[:MAX_WATCH]
 
 
 # ---------------- 場中の株価（Yahoo・約20分遅れ） ----------------
@@ -234,11 +220,10 @@ def main():
     if not hits:
         return
 
-    hits.sort(key=lambda h: (not h[0].get("_cup"), not h[0]["_good"], -h[0]["_score"]) if h[0].get("_cup")
-              else (True, True, -h[0]["_score"]))      # カップ・ダブルボトム（増益が先）→ 通常の候補（点数順）
+    hits.sort(key=lambda h: (not h[0]["_good"], -h[0]["rs"]))      # 増益が先、RSの高い順
     lines = []
     for i, q, j in hits[:8]:
-        lines.append(f"{i['code']} {i['name']}（{('◎増益・' if i['_good'] else '') + i['_label'] + '・RS' + str(round(i['rs'])) if i.get('_cup') else str(i['_score']) + '点'}）{i['_note']}\n"
+        lines.append(f"{i['code']} {i['name']}（{('◎増益・' if i['_good'] else '') + i['_label'] + '・RS' + str(round(i['rs']))}）{i['_note']}\n"
                      f"　{round(q['last']):,}円＝ピボット{j['over']:+.1f}%・出来高ペース{j['pace']:.1f}倍"
                      f"・損切り{round(i['_stop']):,}円")
     t = max(q["time"] for _, q, _ in hits)

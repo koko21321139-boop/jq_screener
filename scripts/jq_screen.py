@@ -43,7 +43,7 @@ MARKETS = {"プライム", "スタンダード", "グロース"}
 
 
 # ---------------- 暗号化した前回分の読み書き ----------------
-ENC = {"screen.json": "screen.enc.json", "history.json": "history.enc.json"}
+ENC = {"screen.json": "screen.enc.json", "history.json": "history.enc.json", "signals.json": "signals.enc.json"}
 
 
 def restore_work():
@@ -300,6 +300,20 @@ def main():
     sj["basesOn"] = True
     sj["source"] = "J-Quants"
     (WORK / "screen.json").write_text(json.dumps(sj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    try:                                              # 実戦の記録（jq_log.py）。ここで失敗してもスクリーニングは保存する
+        import jq_log
+        sp = WORK / "signals.json"
+        if (DATA / "signals.enc.json").exists() and not sp.exists():
+            raise RuntimeError("前回の記録を開けないため、上書きしません")
+
+        def fund(c, d):
+            return jq_fins.compute([r for r in store["recs"].get(c, []) if r["DiscDate"] < d.isoformat()], d) or {}
+        lg = jq_log.update(json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else None, prices, f"{BENCH}.T",
+                           {i["code"]: i for i in sj.get("items", [])}, fund, (sj.get("market") or {}).get("state", ""))
+        sp.write_text(json.dumps(lg, ensure_ascii=False), encoding="utf-8")
+        log(f"実戦の記録：{len(lg['items'])} 件")
+    except Exception as ex:
+        log("実戦の記録を更新できませんでした", type(ex).__name__)
     seal_work()
     n = sum(1 for i in sj.get("items", []) if i.get("ttPass") == 8)
     nb = sum(1 for i in sj.get("items", []) if i.get("b"))

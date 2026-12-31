@@ -46,6 +46,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/screen.enc.json data/history.enc.json
+          if [ -f data/signals.enc.json ]; then git add data/signals.enc.json; fi
           git diff --cached --quiet && echo "変更なし" && exit 0
           git commit -m "スクリーニング（$(TZ=Asia/Tokyo date +%F)）"
           git reset --hard HEAD
