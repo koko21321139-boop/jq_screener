@@ -419,7 +419,7 @@ function btView() {
 }
 function bView() {
   const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
-  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView() + scoreView();
+  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView() + scoreView() + checkView();
   brk.sort((a, b) => (b.b.volX ?? 0) - (a.b.volX ?? 0)); stp.sort((a, b) => a.b.toPivot - b.b.toPivot);
   const cp = BBT?.signs?.length ? '<div class="copybar"><button class="copybtn" data-copy="bt">バックテストの全結果をコピー</button></div>' : '';
   return `${cp}<div class="sec">今日のブレイク（${brk.length}）</div>${brk.map(bRow).join('') || '<div class="empty">ありません</div>'}
@@ -427,7 +427,7 @@ function bView() {
     ${stp.length > state.limit ? `<button class="more" id="more">さらに表示（残り${stp.length - state.limit}）</button>` : ''}
     <p class="note">B は、20%以上下げたあと底を固めた銘柄が、15日間の小さなもみ合い（安値の切り上げ・値幅18%以内で縮小・出来高の減少・10日線上向き・25日線の上）を、出来高1.4倍以上で上抜けたものです。まだ長期の上昇トレンドではないので、ミネルヴィニのやり方では「買わない場所」にあたります。上に200日線や過去の高値帯（戻り売り）が近い銘柄は伸びにくいので、「200日線まで」「52週高値まで」の余地を確認してください。</p>
     ${gView()}
-    ${btView()}${scoreView()}`;
+    ${btView()}${scoreView()}${checkView()}`;
 }
 
 // カップウィズハンドル（scripts/cup.py）
@@ -638,6 +638,23 @@ function toast(msg) {
   t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1800);
 }
 // バックテストの集計だけを文字にする（銘柄名・コードは入れない）
+let CHK = null;   // data/check.enc.json（scripts/jq_check.py が作る。暗号化）
+function checkText() {
+  if (!CHK) return '';
+  const f = v => v ?? '-', m = (n, x) => [n, x.n, x.win, x.mean, x.ex].map(f).join('|');
+  return ['', `偏りの検査 ${CHK.from}〜${CHK.to}（費用${CHK.cost}%控除後、計算 ${CHK.updated}）`, ...CHK.kinds.flatMap(k => [`■${k.name}：${k.ok ? '合格' : '不合格'} ${(k.checks || []).map(x => x ? '○' : '×').join('')}`,
+    '区分|件数|勝率%|平均%|対TOPIX%', m('全体', k), ...(k.checks ? [m('大勝ち5件を除く', k.noTop5), m(`最良の四半期（${k.noBestQ.q}・${k.noBestQ.qn}件）を除く`, k.noBestQ), m('地合い上昇', k.up), m('地合い弱い', k.down), ...k.years.map(y => m(y.y, y)),
+    `大勝ち5件 ${k.top5.join('/')}%、TOPIX超えの年 ${k.yearsUp}、引き直し下位5% ${f(k.boot5)}、サインのあった月 ${k.months}、最長の連敗 ${k.streak}、保有中 ${k.open}`,
+    `件数の多い四半期 ${k.quarters.map(q => `${q.q}:${q.n}件（合計${q.sum}%）`).join('、')}`] : [])])].join('\n');
+}
+function checkView() {
+  if (!CHK) return '<div class="sec">偏りの検査</div><p class="note">Actionsの「偏りの検査（J-Quants）」を動かすと、ここに表示されます。</p>';
+  const v = x => x == null ? '—' : sgn(x, 2), row = (n, x) => `<tr><th scope="row">${n}</th><td>${x.n}</td><td>${x.win == null ? '—' : x.win + '%'}</td><td>${v(x.mean)}</td><td>${v(x.ex)}</td></tr>`;
+  return `<div class="sec">偏りの検査（RS70以上＋増益）</div>${CHK.kinds.map(k => `<article class="card"><div class="row1"><span class="name" style="max-width:none">${k.ok ? '◎ 合格' : '不合格'}：${esc(k.name)}</span></div>
+    <table class="bt"><tr><th>区分</th><th>件数</th><th>勝率</th><th>平均</th><th>対TOPIX</th></tr>${row('全体', k)}${k.checks ? row('大勝ち5件を除く', k.noTop5) + row(`最良の四半期を除く`, k.noBestQ) + row('地合い上昇', k.up) + row('弱い地合い', k.down) : ''}</table>
+    ${k.checks ? `<p class="meta">${CHK.rules.map((n, i) => `${k.checks[i] ? '○' : '×'} ${esc(n)}`).join('<br>')}<br>最長の連敗 ${k.streak}回・最良の四半期 ${k.noBestQ.q}（${k.noBestQ.qn}件）</p>` : '<p class="meta">件数不足</p>'}</article>`).join('')}
+    <p class="note">往復${CHK.cost}%の費用を引いたあとの成績です。少数の大勝ちや、特定の時期だけで平均が良く見えていないかを調べています。</p>`;
+}
 function scoreText() {
   if (!SCT) return '';
   const f = v => v ?? '-', b = (n, x) => x ? [n, x.rounds, x.ic, x.t, ...x.q, x.all, x.beat].map(f).join('|') : `${n}|件数不足`;
@@ -666,7 +683,7 @@ function btText() {
 }
 async function copyList(kind) {
   const arr = state.current || [], bt = kind === 'bt';
-  const text = bt ? btText() + '\n' + scoreText() : arr.map(i => kind === 'name' ? `${i.code}\t${i.name}` : i.code).join('\n');
+  const text = bt ? btText() + '\n' + scoreText() + '\n' + checkText() : arr.map(i => kind === 'name' ? `${i.code}\t${i.name}` : i.code).join('\n');
   try { await navigator.clipboard.writeText(text); }
   catch {   // 古いブラウザ向けの予備
     const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -705,6 +722,7 @@ async function boot() {
     try { const g = await fetch('data/backtest_oversold.json', { cache: 'no-cache' }); OSBT = g.ok ? await g.json() : null; } catch { OSBT = null; }
     try { const g = await fetch('data/backtest_b.enc.json', { cache: 'no-cache' }); BBT = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { BBT = null; }
     try { const g = await fetch('data/score.enc.json', { cache: 'no-cache' }); SCT = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { SCT = null; }
+    try { const g = await fetch('data/check.enc.json', { cache: 'no-cache' }); CHK = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { CHK = null; }
     try { const g = await fetch('data/signals.enc.json', { cache: 'no-cache' }); LOG = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { LOG = null; }
     try { const x = await fetch('data/exclude.json', { cache: 'no-cache' }); EXCL = x.ok ? await x.json() : {}; } catch { EXCL = {}; }
     try { const x = await fetch('data/disclosures.json', { cache: 'no-cache' }); const j = x.ok ? await x.json() : null; DISC = { tob: j?.tob || {}, dilution: j?.dilution || {} }; } catch { DISC = { tob: {}, dilution: {} }; }
