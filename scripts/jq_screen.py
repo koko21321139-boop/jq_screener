@@ -295,6 +295,12 @@ def main():
             it["vol50"] = round(float(df["Volume"].iloc[-50:].mean()))
     if bad:
         log(f"  カップ・ベース・バイクラの判定ができない銘柄：{bad}")
+    try:                                              # 既存テーマ別の騰落率（themes.py・表示だけ）
+        import themes
+        sj["themes"] = themes.table(prices, {c: v["name"] for c, v in u["stocks"].items()}, f"{BENCH}.T")
+        log(f"テーマ別の騰落率：{len(sj['themes']['rows'])} テーマ、照合で外した銘柄 {len(sj['themes']['skipped'])}")
+    except Exception as ex:
+        log("テーマ別の騰落率を作れませんでした", type(ex).__name__)
     sj["cupOn"] = True
     sj["granvilleOn"] = True
     sj["basesOn"] = True

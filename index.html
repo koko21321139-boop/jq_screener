@@ -138,7 +138,7 @@ input[type=search]{width:100%;font:inherit;padding:9px 11px;border:1px solid var
     <button class="tab" role="tab" data-tab="near">あと一歩<span class="n" id="n-near"></span></button>
     <button class="tab" role="tab" data-tab="brev">底打ち<span class="n" id="n-brev"></span></button>
     <button class="tab" role="tab" data-tab="cup">ベース<span class="n" id="n-cup"></span></button>
-    <button class="tab" role="tab" data-tab="sector">業種</button>
+    <button class="tab" role="tab" data-tab="sector">業種・テーマ</button>
     <button class="tab" role="tab" data-tab="oversold">売られすぎ</button>
     <button class="tab" role="tab" data-tab="market">地合い</button>
     <button class="tab" role="tab" data-tab="search">検索</button>
@@ -152,7 +152,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('jq-' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('jq-' + k, JSON.stringify(v)); } catch {} }
 };
-const state = { secPeriod: store.get('secPeriod', 'm1'), sector: null, tab: store.get('tab', 'pass'), filters: new Set(), sort: store.get('sort', 'rs'), q: '', limit: 60 };
+const state = { secMode: store.get('secMode', 'theme'), secPeriod: store.get('secPeriod', 'm1'), sector: null, tab: store.get('tab', 'pass'), filters: new Set(), sort: store.get('sort', 'rs'), q: '', limit: 60 };
 let stars = new Set(store.get('stars', []));
 let D = null, HIST = {}, EXCL = {}, DISC = { tob: {}, dilution: {} };
 let SCT = null;   // data/score.enc.json（scripts/jq_score.py が作る。暗号化）
@@ -540,13 +540,35 @@ function list(items) {
 }
 
 const PERIODS = [['d1', '1日'], ['w1', '1週'], ['m1', '1か月'], ['m3', '3か月'], ['ytd', '年初来']];
+// 既存テーマ別の騰落率（themes.json の構成銘柄の中央値。scripts/themes.py）
+const secMode = () => `<div class="chips">${[['theme', 'テーマ別'], ['sector', '業種別']].map(([k, l]) => `<button class="chip" data-secmode="${k}" aria-pressed="${k === state.secMode}">${l}</button>`).join('')}</div>`;
+function themesView() {
+  const T = D.themes, per = state.secPeriod || 'm1';
+  if (!T?.rows?.length) return secMode() + '<div class="empty">テーマ別の騰落率は、次回のスクリーニングから表示されます</div>';
+  const rows = T.rows.filter(x => x[per] != null).sort((a, b) => b[per] - a[per]), k0 = 2 + PERIODS.findIndex(x => x[0] === per);
+  const maxAbs = Math.max(...rows.map(x => Math.abs(x[per])), 0.1), b = T.bench[per];
+  const row = (x, k) => { const v = x[per], w = Math.min(50, Math.abs(v) / maxAbs * 50), mv = x.rk && x.rk0 ? x.rk0 - x.rk : 0;
+    return `<details class="sec-row" style="margin-top:0"><summary style="color:inherit;font-size:inherit">
+      <div class="sec-top"><span class="sec-name">${esc(x.name)}<small>${k + 1}位・${x.n}社</small></span>
+        <span class="bar"><i style="${v >= 0 ? `left:50%;width:${w}%;background:var(--up)` : `right:50%;width:${w}%;background:var(--down)`}"></i><span class="mid"></span></span><span class="sec-val">${sgn(v)}</span></div>
+      <div class="sec-sub"><span>1か月で上昇 <b>${x.up}/${x.n}</b></span><span>売買代金 <b>${x.vol ?? '—'}倍</b></span>${Math.abs(mv) >= 10 ? `<span>${mv > 0 ? '▲' : '▼'} 1週前から <b>${Math.abs(mv)}位${mv > 0 ? '上昇' : '低下'}</b></span>` : ''}</div></summary>
+      <table>${[...x.m].sort((a, b) => (b[k0] ?? -999) - (a[k0] ?? -999)).map(m => `<tr><td style="white-space:normal">${esc(m[1])} <span class="code">${esc(m[0])}</span></td><td>${sgn(m[k0])}</td></tr>`).join('')}</table></details>`; };
+  const sk = Object.entries(T.skipped || {});
+  return `${secMode()}<div class="chips">${PERIODS.map(([k, l]) => `<button class="chip" data-period="${k}" aria-pressed="${k === per}">${l}</button>`).join('')}</div>
+    <div class="sortbar">${rows.length}テーマ・強い順<span style="margin-left:auto">TOPIX ${sgn(b)}</span></div>
+    ${rows.slice(0, 20).map(row).join('')}
+    ${rows.length > 20 ? `<details class="card"><summary>残り${rows.length - 20}テーマを見る ›</summary><div style="margin-top:8px">${rows.slice(20).map((x, k) => row(x, k + 20)).join('')}</div></details>` : ''}
+    <p class="note">テーマの騰落率は、代表的な銘柄の中央値です。タップすると銘柄ごとの騰落率が出ます。「売買代金」は、直近5日の平均がその前の60日平均の何倍かです。▲▼は、1か月騰落率の順位が1週間前より10位以上動いたテーマです。</p>
+    <p class="note">強いテーマを知るための表示で、買いの合図ではありません。10年の検証では、まとまって急騰した銘柄を翌朝に買うと、5日後は平均でTOPIXに負けました。銘柄の振り分けは手作業で、各社の売上に占めるテーマの割合は見ていません。1つの銘柄が複数のテーマに入ることもあります。${sk.length ? `一覧との照合で外した銘柄：${sk.map(([c, n]) => esc(c + ' ' + n)).join('、')}。` : ''}</p>`;
+}
 function sectorView() {
+  if (state.secMode === 'theme') return themesView();
   const per = state.secPeriod || 'm1';
   // 3銘柄未満の業種は中央値がぶれやすいので下にまとめ、棒の長さの基準にも使わない
   const rows = (D.sectors || []).filter(x => x[per] != null).sort((a, b) => (b.n >= 3) - (a.n >= 3) || b[per] - a[per]);
-  if (!rows.length) return '<div class="empty">業種のデータは次回の更新から表示されます</div>';
+  if (!rows.length) return secMode() + '<div class="empty">業種のデータは次回の更新から表示されます</div>';
   const maxAbs = Math.max(...rows.filter(x => x.n >= 3).map(x => Math.abs(x[per])), 0.1);
-  return `<div class="chips">${PERIODS.map(([k, l]) => `<button class="chip" data-period="${k}" aria-pressed="${k === per}">${l}</button>`).join('')}</div>
+  return `${secMode()}<div class="chips">${PERIODS.map(([k, l]) => `<button class="chip" data-period="${k}" aria-pressed="${k === per}">${l}</button>`).join('')}</div>
     ${rows.map(x => {
       const v = x[per], w = Math.min(50, Math.abs(v) / maxAbs * 50);
       const bar = `<i style="${v >= 0 ? `left:50%;width:${w}%;background:var(--up)` : `right:50%;width:${w}%;background:var(--down)`}"></i>`;
@@ -721,6 +743,8 @@ document.addEventListener('click', e => {
   if (of) { const k = of.dataset.osflag; state[k] = !state[k]; state.limit = 60; render(); return; }
   const pr = e.target.closest('[data-period]');
   if (pr) { state.secPeriod = pr.dataset.period; store.set('secPeriod', state.secPeriod); render(); return; }
+  const sm = e.target.closest('[data-secmode]');
+  if (sm) { state.secMode = sm.dataset.secmode; store.set('secMode', state.secMode); render(); return; }
   const sc = e.target.closest('[data-sector]');
   if (sc) { state.sector = sc.dataset.sector; state.tab = 'pass'; state.limit = 60; render(); scrollTo(0, 0); return; }
   if (e.target.closest('[data-clearsector]')) { state.sector = null; render(); return; }
