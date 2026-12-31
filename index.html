@@ -155,6 +155,7 @@ const store = {
 const state = { secPeriod: store.get('secPeriod', 'm1'), sector: null, tab: store.get('tab', 'pass'), filters: new Set(), sort: store.get('sort', 'rs'), q: '', limit: 60 };
 let stars = new Set(store.get('stars', []));
 let D = null, HIST = {}, EXCL = {}, DISC = { tob: {}, dilution: {} };
+let SCT = null;   // data/score.enc.json（scripts/jq_score.py が作る。暗号化）
 let BBT = null;   // data/backtest_b.enc.json（scripts/jq_backtest_b.py が作る。暗号化）
 const norm = s => String(s ?? '').normalize('NFKC').toLowerCase();
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -472,7 +473,7 @@ function btView() {
 }
 function bView() {
   const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
-  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView();
+  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView() + scoreView();
   brk.sort((a, b) => (b.b.volX ?? 0) - (a.b.volX ?? 0)); stp.sort((a, b) => a.b.toPivot - b.b.toPivot);
   const cp = BBT?.signs?.length ? '<div class="copybar"><button class="copybtn" data-copy="bt">バックテストの全結果をコピー</button></div>' : '';
   return `${cp}<div class="sec">今日のブレイク（${brk.length}）</div>${brk.map(bRow).join('') || '<div class="empty">ありません</div>'}
@@ -480,7 +481,7 @@ function bView() {
     ${stp.length > state.limit ? `<button class="more" id="more">さらに表示（残り${stp.length - state.limit}）</button>` : ''}
     <p class="note">B は、20%以上下げたあと底を固めた銘柄が、15日間の小さなもみ合い（安値の切り上げ・値幅18%以内で縮小・出来高の減少・10日線上向き・25日線の上）を、出来高1.4倍以上で上抜けたものです。まだ長期の上昇トレンドではないので、ミネルヴィニのやり方では「買わない場所」にあたります。上に200日線や過去の高値帯（戻り売り）が近い銘柄は伸びにくいので、「200日線まで」「52週高値まで」の余地を確認してください。</p>
     ${gView()}
-    ${btView()}`;
+    ${btView()}${scoreView()}`;
 }
 
 // カップウィズハンドル（scripts/cup.py）
@@ -691,6 +692,26 @@ function toast(msg) {
   t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 1800);
 }
 // バックテストの集計だけを文字にする（銘柄名・コードは入れない）
+function scoreText() {
+  if (!SCT) return '';
+  const f = v => v ?? '-', b = (n, x) => x ? [n, x.rounds, x.ic, x.t, ...x.q, x.all, x.beat].map(f).join('|') : `${n}|件数不足`;
+  return ['', `新しいスコアの検証 ${SCT.from}〜${SCT.to}（境目 ${SCT.mid}、${SCT.step}営業日ごと、のべ${SCT.n}銘柄、計算 ${SCT.updated}）`, `判定：${SCT.ok ? '合格' : '不合格'} ${(SCT.checks || []).map(x => x ? '○' : '×').join('')}`,
+    '指標|前半IC|前半t|後半IC|後半t', ...SCT.features.map(x => [x.name, x.ic1, x.t1, x.ic2, x.t2].map(f).join('|')),
+    `採用：${SCT.chosen.map(x => (x.sign > 0 ? '＋' : '−') + x.name).join('、') || 'なし'}`,
+    '期間|回数|IC|t|下位20%|2|3|4|上位20%|全体|上位が勝った%', b('前半', SCT.train), b('後半', SCT.test), b('後半・地合い上昇', SCT.testUp), b('後半・地合い弱い', SCT.testDown),
+    ...(SCT.years || []).map(y => b(y.y, y.q ? y : null)), 'サイン|点数|件数|勝率%|平均%|PF|対TOPIX%', ...(SCT.events || []).map(x => [x.sign, x.band, x.n, x.win, x.mean, x.pf, x.ex].map(f).join('|'))].join('\n');
+}
+function scoreView() {
+  if (!SCT) return '<div class="sec">新しいスコアの検証</div><p class="note">Actionsの「新しいスコアの検証（J-Quants）」を動かすと、ここに表示されます。</p>';
+  const z = SCT.test, f = v => v == null ? '—' : v, c = ['ICのt値が2以上', '上位20%が対TOPIXプラスで、全体より0.5%以上高い', '上位20%が下位20%に55%以上勝つ'];
+  const row = (n, x) => `<tr><th scope="row">${n}</th>${x ? `<td>${x.rounds}</td><td>${f(x.t)}</td><td>${sgn(x.q[0], 2)}</td><td>${sgn(x.all, 2)}</td><td>${sgn(x.q[4], 2)}</td>` : '<td colspan="5">件数不足</td>'}</tr>`;
+  return `<div class="sec">新しいスコアの検証（${SCT.ok ? '◎ 合格' : '不合格'}）</div><article class="card">
+    ${z ? `<table class="bt"><tr><th>期間</th><th>回数</th><th>t値</th><th>下位20%</th><th>全体</th><th>上位20%</th></tr>${row('前半（組み立て）', SCT.train)}${row('後半（試験）', z)}${row('後半・地合い上昇', SCT.testUp)}${row('後半・弱い地合い', SCT.testDown)}</table>
+      <p class="meta">${c.map((n, i) => `${SCT.checks?.[i] ? '○' : '×'} ${n}`).join('<br>')}</p>` : '<p class="meta">前半で効いていた指標がなく、スコアを組み立てられませんでした</p>'}
+    <p class="meta">採用した指標：${SCT.chosen.map(x => `${x.sign > 0 ? '＋' : '−'}${esc(x.name)}`).join('、') || 'なし'}</p>
+    ${SCT.events?.length ? `<details><summary class="meta">買いのサインを点数で分けた成績（後半）</summary><table class="bt"><tr><th>サイン・点数</th><th>件数</th><th>勝率</th><th>平均</th><th>PF</th></tr>${SCT.events.map(x => `<tr><th scope="row">${esc(x.sign)} ${x.band}</th><td>${x.n}</td><td>${x.win == null ? '—' : x.win + '%'}</td><td>${x.mean == null ? '—' : sgn(x.mean, 2)}</td><td>${f(x.pf)}</td></tr>`).join('')}</table></details>` : ''}</article>
+    <p class="note">数字は、20営業日あたりの対TOPIX（%）です。＋は大きいほど良い、−は小さいほど良い指標です。前半の期間だけで指標を選び、使っていない後半の期間で判定しています。手数料は含みません。</p>`;
+}
 function btText() {
   const f = v => v ?? '-';
   return [`初動のバックテスト ${BBT.from}〜${BBT.to}（前半・後半の境目 ${BBT.mid}、計算 ${BBT.updated}）`,
@@ -699,7 +720,7 @@ function btText() {
 }
 async function copyList(kind) {
   const arr = state.current || [], bt = kind === 'bt';
-  const text = bt ? btText() : arr.map(i => kind === 'name' ? `${i.code}\t${i.name}` : i.code).join('\n');
+  const text = bt ? btText() + '\n' + scoreText() : arr.map(i => kind === 'name' ? `${i.code}\t${i.name}` : i.code).join('\n');
   try { await navigator.clipboard.writeText(text); }
   catch {   // 古いブラウザ向けの予備
     const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -737,6 +758,7 @@ async function boot() {
     try { const g = await fetch('data/market_signal.json', { cache: 'no-cache' }); SIG = g.ok ? await g.json() : null; } catch { SIG = null; }
     try { const g = await fetch('data/backtest_oversold.json', { cache: 'no-cache' }); OSBT = g.ok ? await g.json() : null; } catch { OSBT = null; }
     try { const g = await fetch('data/backtest_b.enc.json', { cache: 'no-cache' }); BBT = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { BBT = null; }
+    try { const g = await fetch('data/score.enc.json', { cache: 'no-cache' }); SCT = g.ok ? await jqDecrypt(await g.json(), pass) : null; } catch { SCT = null; }
     try { const x = await fetch('data/exclude.json', { cache: 'no-cache' }); EXCL = x.ok ? await x.json() : {}; } catch { EXCL = {}; }
     try { const x = await fetch('data/disclosures.json', { cache: 'no-cache' }); const j = x.ok ? await x.json() : null; DISC = { tob: j?.tob || {}, dilution: j?.dilution || {} }; } catch { DISC = { tob: {}, dilution: {} }; }
     D.items = D.items.filter(i => !EXCL[i.code] && !DISC.tob[i.code]);   // TOBなどで除外した銘柄を外す（手動：exclude.json／自動：EDINETの公開買付け）
