@@ -197,11 +197,11 @@ def main():
                 send(f"{FLAG} {head} {len(new)}銘柄", "\n".join(lines), "chart_with_upwards_trend")
             state.update(asof=screen.get("asof"), good=codes)
 
-    # ---- ⑤ カップウィズハンドル（J-Quants 版だけ。Yahoo 版のデータには無い） ----
+    # ---- ⑤ カップウィズハンドル（RS70以上＋増益・黒字転換だけ。J-Quants 版だけ。Yahoo 版のデータには無い） ----
     if screen and screen.get("cupOn") and screen.get("asof") != prev.get("asof"):
         excl = excluded()
-        cups = sorted([i for i in screen.get("items", []) if i.get("cup") and (i.get("rs") or 0) >= CUP_RS
-                       and i.get("code") not in excl], key=lambda i: (not i["cup"].get("good"), -i["rs"]))
+        cups = sorted([i for i in screen.get("items", []) if i.get("cup") and i["cup"].get("good") and (i.get("rs") or 0) >= CUP_RS
+                       and i.get("code") not in excl], key=lambda i: -i["rs"])
         old = set(prev.get("cup", []))
         brk = [i for i in cups if i["cup"]["stage"] == "break"]
         new = [i for i in cups if i["cup"]["stage"] == "handle" and i["code"] not in old]

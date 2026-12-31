@@ -136,7 +136,7 @@ def main():
            "updated": datetime.now(bt.JST).isoformat(timespec="minutes"), "kinds": [{"key": k, "name": v, **check(t[t["kind"] == k])} for k, v in KINDS.items()]}
     bt.DATA.mkdir(exist_ok=True)
     (bt.DATA / "check.enc.json").write_text(json.dumps(jq_crypto.encrypt(res, bt.PASS)), encoding="utf-8")
-    log("暗号化して保存しました（結果はアプリの「底打ち」タブの一番下で見られます）")
+    log("暗号化して保存しました（結果はアプリの「地合い」タブの一番下の「検証結果」で見られます）")
 
 
 if __name__ == "__main__":

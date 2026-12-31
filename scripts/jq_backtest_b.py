@@ -440,7 +440,7 @@ def main():
     res = summarize(tr, f"{p['Date'].max():%Y-%m-%d}")
     DATA.mkdir(exist_ok=True)
     (DATA / "backtest_b.enc.json").write_text(json.dumps(jq_crypto.encrypt(res, PASS)), encoding="utf-8")
-    log("暗号化して保存しました（結果はアプリの「底打ち」タブで見られます）")
+    log("暗号化して保存しました（結果はアプリの「地合い」タブの一番下の「検証結果」で見られます）")
 
 
 if __name__ == "__main__":

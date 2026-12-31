@@ -298,7 +298,7 @@ def main():
     res = study(m, bench, names)
     bt.DATA.mkdir(exist_ok=True)
     (bt.DATA / "theme.enc.json").write_text(json.dumps(jq_crypto.encrypt(res, bt.PASS)), encoding="utf-8")
-    log("暗号化して保存しました（結果はアプリの「底打ち」タブの一番下で見られます）")
+    log("暗号化して保存しました（結果はアプリの「地合い」タブの一番下の「検証結果」で見られます）")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """
 場中のブレイク通知（J-Quants 版・自分専用）。
 
-前日のスクリーニングで形成中のカップウィズハンドル（RS70以上）とダブルボトム（RS70以上＋増益）を見張り、
+前日のスクリーニングで形成中のカップウィズハンドルとダブルボトム（どちらもRS70以上＋増益・黒字転換）を見張り、
 場中に次の両方を満たしたら ntfy に通知する（同じ銘柄は1日1回まで）。買い場はハンドルの高値・Wの間の山。
   - 株価：ピボットを超えて、+5% 以内（伸びきる前）
   - 出来高：今のペースで行けば、50日平均の1.5倍以上（かつ、すでに平均の25%以上できている）
@@ -75,11 +75,11 @@ def watchlist(sj: dict) -> list[dict]:
     notify.DATA = WORK
     notify.disc.cache_clear()
     ex = notify.excluded()
-    # カップウィズハンドルのハンドル形成中（RS70以上）。買い場はハンドルの高値
+    # カップウィズハンドルのハンドル形成中（RS70以上＋増益・黒字転換）。買い場はハンドルの高値
     cups = []
     for i in sj.get("items", []):
         k = i.get("cup")
-        if (not k or k["stage"] != "handle" or i.get("code") in ex or not i.get("vol50")
+        if (not k or not k.get("good") or k["stage"] != "handle" or i.get("code") in ex or not i.get("vol50")
                 or (i.get("rs") or 0) < notify.CUP_RS or i["close"] > k["pivot"]):
             continue
         d = notify.days_to(i)

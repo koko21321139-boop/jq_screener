@@ -134,12 +134,9 @@ input[type=search]{width:100%;font:inherit;padding:9px 11px;border:1px solid var
   </div>
   <div class="sub" id="sub">読み込み中…</div>
   <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="cup">買い候補<span class="n" id="n-cup"></span></button>
     <button class="tab" role="tab" data-tab="pass">通過<span class="n" id="n-pass"></span></button>
-    <button class="tab" role="tab" data-tab="near">あと一歩<span class="n" id="n-near"></span></button>
-    <button class="tab" role="tab" data-tab="brev">底打ち<span class="n" id="n-brev"></span></button>
-    <button class="tab" role="tab" data-tab="cup">ベース<span class="n" id="n-cup"></span></button>
     <button class="tab" role="tab" data-tab="sector">業種・テーマ</button>
-    <button class="tab" role="tab" data-tab="oversold">売られすぎ</button>
     <button class="tab" role="tab" data-tab="market">地合い</button>
     <button class="tab" role="tab" data-tab="search">検索</button>
   </nav>
@@ -152,7 +149,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('jq-' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('jq-' + k, JSON.stringify(v)); } catch {} }
 };
-const state = { secMode: store.get('secMode', 'theme'), secPeriod: store.get('secPeriod', 'm1'), sector: null, tab: store.get('tab', 'pass'), filters: new Set(), sort: store.get('sort', 'rs'), q: '', limit: 60 };
+const state = { secMode: store.get('secMode', 'theme'), secPeriod: store.get('secPeriod', 'm1'), sector: null, tab: (t => ['cup', 'pass', 'sector', 'market', 'search'].includes(t) ? t : 'cup')(store.get('tab', 'cup')), filters: new Set(), sort: store.get('sort', 'rs'), q: '', limit: 60 };
 let stars = new Set(store.get('stars', []));
 let D = null, HIST = {}, EXCL = {}, DISC = { tob: {}, dilution: {} };
 let SCT = null;   // data/score.enc.json（scripts/jq_score.py が作る。暗号化）
@@ -252,26 +249,6 @@ const frozen = i => { const last = (i.con || []).filter(v => v != null).slice(-1
   return (last != null && last <= 2) || (i.atrPct != null && i.atrPct <= 0.5); };
 
 // 今日のカップ・ダブルボトム（通知と同じ条件。総合スコアは10年検証で効かなかったため廃止）
-function picks() {
-  if (!D.cupOn && !D.basesOn) return '';
-  const all = [];
-  D.items.filter(i => !DISC.tob?.[i.code] && i.rs >= 70).forEach(i => {
-    if (i.cup) all.push({ i, k: i.cup, name: 'カップ', brk: i.cup.stage === 'break', good: i.cup.good === true });
-    (i.bases || []).filter(k => k.k === 'DB' && i.good === true).forEach(k => all.push({ i, k, name: 'ダブルボトム', brk: k.stage === 'break', good: true }));
-  });
-  all.sort((a, b) => b.brk - a.brk || b.good - a.good || b.i.rs - a.i.rs);
-  const ms = D.market?.state || '不明';
-  const row = ({ i, k, name, brk, good }) => { const d = daysTo(i); return `<div class="r"><div class="bd">
-      <div class="nm">${esc(i.name)} <span class="code">${esc(i.code)}</span></div>
-      <div class="why">${name}・${brk ? '<b>今日上抜け</b>' : `形成中（買い場まで${sgn(k.toPivot, 1)}）`}・RS ${i.rs}${good ? '・◎増益' : ''}${d != null && d >= 0 && d <= 14 ? `・⚠決算まで${d}日` : ''}</div>
-      <div class="why">買い ${yen(k.pivot)} / 損切り ${yen(k.stop)}</div></div>
-      <button class="star" data-star="${esc(i.code)}" aria-pressed="${stars.has(i.code)}" aria-label="ウォッチ">${stars.has(i.code) ? '★' : '☆'}</button></div>`; };
-  return `<section class="top3"><h2>今日のカップ・ダブルボトム（${all.length}）</h2>
-    ${all.slice(0, 5).map(row).join('') || '<div class="why">今日は当てはまる銘柄がありません。無理に探さない日です。</div>'}
-    ${all.length > 5 ? `<details><summary>残り${all.length - 5}銘柄を見る ›</summary>${all.slice(5).map(row).join('')}</details>` : ''}
-    ${ms !== '上昇トレンド' ? `<div class="warn">⚠ 地合いが「${esc(ms)}」です。過去の検証でも、弱い地合いでは成績が落ちた形です。</div>` : ''}
-    <div class="why" style="margin-top:4px">過去の検証（2018/07〜2026/12）で成績が良かった2つの形です。カップはRS70以上（◎は増益・黒字転換も満たす）、ダブルボトムはRS70以上＋増益だけを出しています。検証は、上抜けた日の終値で買った成績です。以前の総合スコアは、点数が高くても成績が良くならなかったため外しました。</div></section>`;
-}
 
 // 実戦の記録（scripts/jq_log.py）：これから新しく出るサインだけの成績
 let LOG = null;
@@ -353,7 +330,7 @@ function oversoldView() {
       ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
   }).join('');
   const noExt25 = mode === 'w25' && !D.items.some(i => i.ext25 != null);
-  return washoutBanner() + `<div class="chips">${OS_MODES.map(([k, l]) => `<button class="chip" data-osmode="${k}" aria-pressed="${k === mode}">${l}</button>`).join('')}
+  return `<div class="chips">${OS_MODES.map(([k, l]) => `<button class="chip" data-osmode="${k}" aria-pressed="${k === mode}">${l}</button>`).join('')}
       <button class="chip" data-osflag="osUd" aria-pressed="${!!state.osUd}">買い集め（出来高比≧1）</button>
       <button class="chip" data-osflag="osUp" aria-pressed="${!!state.osUp}">当日上昇</button></div>
     <div class="sortbar">${arr.length}銘柄（乖離が大きい順）</div>
@@ -362,46 +339,6 @@ function oversoldView() {
     <p class="note">本命ルールは「投げ売り局面（全銘柄の15%以上が25日線から-10%以下）のときだけ、25日線から-10%以下の銘柄を買い、半分を10日線、残りを25日線に戻ったら売る。損切りは-8%（半分売った後も買値には引き上げない）」です。日本株の過去約3年の検証で、勝率84%・平均+7.5%、普段の地合いでも機能しました。ただし出番は年に数回で、同じ日に多くの銘柄が一斉にシグナルを出すため、数銘柄に分けて買います。平常時の個別の売られすぎ（50日線-20%以下など）は、同じ検証で優位性が確認できませんでした。手数料・上場廃止銘柄は検証に含まれていません。決算日・信用規制は別途確認してください。</p>`;
 }
 
-// B：底打ち反転・小ブレイク（scripts/brev.py）。A（トレンドテンプレート通過）とは別枠
-function bRow(i) {
-  const b = i.b, st = stars.has(i.code);
-  const tags = [clxPill(i), b.stage === 'break' ? '<span class="pill hot">ブレイク</span>' : '<span class="pill">待機</span>',
-    b.to200 > 0 && b.to200 <= 10 && `<span class="pill warn">200日線まで+${b.to200.toFixed(0)}%</span>`,
-    i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
-    i.jq?.rev && `<span class="pill ${i.jq.rev.dir === 'up' ? 'ok' : 'warn'}">${i.jq.rev.dir === 'up' ? '上方修正' : '下方修正'} ${i.jq.rev.chg > 0 ? '+' : ''}${i.jq.rev.chg}%</span>`,
-    DISC.dilution?.[i.code] && '<span class="pill warn">⚠ 増資等の届出</span>',
-    (d => d != null && d >= 0 && d <= 14 && `<span class="pill warn">決算まで${d}日</span>`)(daysTo(i))].filter(Boolean).join('');
-  const room = v => v == null ? '—' : v > 0 ? `+${v.toFixed(0)}%` : '上にいる';
-  return `<div class="os-row"><div class="top"><span class="name">${esc(i.name)}</span><span class="code">${esc(i.code)}</span>
-      <span class="meta">${esc(i.sector)}</span>
-      <button class="star" data-star="${esc(i.code)}" aria-pressed="${st}" aria-label="ウォッチ">${st ? '★' : '☆'}</button></div>
-    <div class="os-nums"><span>株価<b>${yen(i.close)}</b></span><span>当日<b>${sgn(i.chg, 1)}</b></span>
-      <span>ピボット<b>${yen(b.pivot)}</b></span><span>${b.stage === 'break' ? 'ピボットから' : 'ピボットまで'}<b>${b.stage === 'break' ? sgn(b.over, 1) : '+' + b.toPivot.toFixed(1) + '%'}</b></span>
-      <span>値幅15日<b>${b.rng}%</b></span><span>前の15日<b>${b.rngPrev}%</b></span>
-      <span>出来高<b>${b.volX ?? '—'}倍</b></span><span>損切り目安<b>${yen(b.stop)}</b></span>
-      <span>200日線まで<b>${room(b.to200)}</b></span><span>52週高値まで<b>${room(b.toHi)}</b></span></div>
-    ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
-}
-// グランビル転換（scripts/granville.py）：75日線が上向きに変わり、出来高を伴って上抜けた日
-function gRow(i) {
-  const g = i.g, st = stars.has(i.code), d = daysTo(i);
-  const tags = [clxPill(i), i.b && '<span class="pill ok">B にも該当</span>',
-    i.jq?.npNote && `<span class="pill ${i.jq.npNote === '黒字転換' ? 'ok' : 'warn'}">${esc(i.jq.npNote)}</span>`,
-    DISC.dilution?.[i.code] && '<span class="pill warn">⚠ 増資等の届出</span>',
-    d != null && d >= 0 && d <= 14 && `<span class="pill warn">決算まで${d}日</span>`].filter(Boolean).join('');
-  return `<div class="os-row"><div class="top"><span class="name">${esc(i.name)}</span><span class="code">${esc(i.code)}</span>
-      <span class="meta">${esc(i.sector)}</span>
-      <button class="star" data-star="${esc(i.code)}" aria-pressed="${st}" aria-label="ウォッチ">${st ? '★' : '☆'}</button></div>
-    <div class="os-nums"><span>株価<b>${yen(i.close)}</b></span><span>75日線から<b>${sgn(g.over, 1)}</b></span>
-      <span>出来高<b>${g.volX}倍</b></span><span>損切り目安<b>${yen(g.stop)}</b></span></div>
-    ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
-}
-function gView() {
-  if (!D.granvilleOn) return '<div class="sec">グランビル転換</div><div class="empty">次回のスクリーニングから表示されます</div>';
-  const all = D.items.filter(i => i.g).sort((a, b) => b.g.volX - a.g.volX);
-  return `<div class="sec">グランビル転換・75日線（${all.length}）</div>${all.map(gRow).join('') || '<div class="empty">今日はありません</div>'}
-    <p class="note">下向き・横ばいだった75日線が上向きに変わり、終値が出来高1.5倍以上で下から上抜けた銘柄です。成績は下のバックテストで確認してください。</p>`;
-}
 function btView() {
   if (!BBT?.signs?.length) return `<p class="note">初動のバックテストは、Actionsの「バックテスト（B 底打ち反転・10年）」を動かすと、ここに表示されます。</p>`;
   const d = x => x.replaceAll('-', '/');
@@ -416,18 +353,6 @@ function btView() {
   return `<div class="sec">初動のバックテスト（${d(BBT.from)}〜${d(BBT.to)}）</div>${BBT.signs.map(card).join('')}
     ${BBT.worst?.length ? `<details class="card"><summary class="meta">大きく負けた取引（確認用）</summary><table class="bt"><tr><th>銘柄</th><th>買った日</th><th>損益</th><th>保有</th></tr>${BBT.worst.map(w => `<tr><th scope="row">${esc(w.code)}</th><td>${d(w.date)}</td><td>${sgn(w.ret)}</td><td>${w.held}日</td></tr>`).join('')}</table></details>` : ''}
     <p class="note">PFは「勝ちの合計÷負けの合計」で、1を超えると利益です。対TOPIXは、同じ日に買って同じ日に売ったTOPIX連動ETFとの差です。RSは売買代金1億円以上の銘柄の中での順位、業績は買う前日までに発表された決算だけで判定しています。シグナルの日の終値で買い、損切り（買値-8%と、もみ合いやハンドルの安値-1%の高い方）・25日線割れ（終値）のどちらかで売った成績です。グランビル①〜③は、損切りが買値-8%、売りが買いに使った線（75日か200日）の終値割れです。保有日数の上限はなく、保有中のものは最後の日の株価で評価しています。◎は「100件以上・前半も後半もプラス・TOPIXを上回る」を満たす条件です。「バイクラ」は、急騰した日ではなく崩れ始めた日です。30営業日以上続いた上昇の終盤に、50日線から普段の値幅の7倍以上離れ、最大の出来高・最大の値幅・窓開け・10日で8日以上の上昇のうち2つ以上が出たら警戒に入り、5営業日以内に終値が前日の安値を割るか、大商いで値幅の下半分で引けたら確定です。「バイクラ発生分」の2行は、保有中にバイクラが出た取引だけを取り出して、売り方の違いを比べたものです（買うときには分からないので、買いの成績としては見ません）。確認できたスピンオフの権利落ちをまたぐ取引は除いています。上場廃止した銘柄も含みます。手数料・税金・約定のずれは含みません。前半・後半の境目は${d(BBT.mid)}です。</p>`;
-}
-function bView() {
-  const all = D.items.filter(i => i.b), brk = all.filter(i => i.b.stage === 'break'), stp = all.filter(i => i.b.stage === 'setup');
-  if (!D.items.some(i => 'b' in i) && !all.length && !BBT) return '<div class="empty">底打ち反転の判定は、次回のスクリーニングから表示されます</div>' + gView() + btView() + scoreView() + checkView() + themeView() + hiddenView();
-  brk.sort((a, b) => (b.b.volX ?? 0) - (a.b.volX ?? 0)); stp.sort((a, b) => a.b.toPivot - b.b.toPivot);
-  const cp = BBT?.signs?.length ? '<div class="copybar"><button class="copybtn" data-copy="bt">バックテストの全結果をコピー</button></div>' : '';
-  return `${cp}<div class="sec">今日のブレイク（${brk.length}）</div>${brk.map(bRow).join('') || '<div class="empty">ありません</div>'}
-    <div class="sec">待機：ピボットまで3%以内（${stp.length}）</div>${stp.slice(0, state.limit).map(bRow).join('') || '<div class="empty">ありません</div>'}
-    ${stp.length > state.limit ? `<button class="more" id="more">さらに表示（残り${stp.length - state.limit}）</button>` : ''}
-    <p class="note">B は、20%以上下げたあと底を固めた銘柄が、15日間の小さなもみ合い（安値の切り上げ・値幅18%以内で縮小・出来高の減少・10日線上向き・25日線の上）を、出来高1.4倍以上で上抜けたものです。まだ長期の上昇トレンドではないので、ミネルヴィニのやり方では「買わない場所」にあたります。上に200日線や過去の高値帯（戻り売り）が近い銘柄は伸びにくいので、「200日線まで」「52週高値まで」の余地を確認してください。</p>
-    ${gView()}
-    ${btView()}${scoreView()}${checkView()}${themeView()}${hiddenView()}`;
 }
 
 // カップウィズハンドル（scripts/cup.py）
@@ -450,10 +375,6 @@ function cupRow(i) {
     ${tags ? `<div class="tags">${tags}</div>` : ''}</div>`;
 }
 // オニール流のベース8つ（scripts/bases.py）
-const BASE = { DB: ['ダブルボトム', 'W字の底。間の山を上抜けたら買い場'], SA: ['ソーサー', '浅い皿＋ハンドル。ハンドルの高値が買い場'],
-  FB: ['フラットベース', '5週以上、15%以内の横ばい。上端が買い場'], SQ: ['スクエアボックス', '4〜7週、10〜15%の箱。上端が買い場'],
-  AB: ['上昇ベース', '押しを3回こなす階段型。3つ目の高値が買い場'], HF: ['ハイタイトフラッグ', '8週で2倍のあとの浅い旗。まれな形'],
-  T3: ['3週タイト', '週の終値が3週続けて1.5%以内。買い増し向き'], SS: ['ショートストローク', '急伸した翌週に小休止。買い増し向き'] };
 function baseRow([i, k]) {
   const st = stars.has(i.code), d = daysTo(i), best = i.good === true && i.rs >= 70;
   const tags = [clxPill(i), k.stage === 'break' ? '<span class="pill hot">上抜け</span>' : '<span class="pill">形成中</span>',
@@ -469,30 +390,21 @@ function baseRow([i, k]) {
       <span>期間<b>${Math.max(1, Math.round(k.days / 5))}週</b></span><span>深さ<b>${k.depth}%</b></span></div>
     <div class="tags">${tags}</div></div>`;
 }
-function basesView() {
-  if (!D.basesOn) return '<div class="sec">そのほかの形</div><div class="empty">次回のスクリーニングから表示されます</div>';
-  const all = D.items.filter(i => i.bases && !DISC.tob?.[i.code]).flatMap(i => i.bases.map(k => [i, k]));
-  const key = ([i, k]) => (k.stage === 'break' ? 2000 : 0) + (i.good === true && i.rs >= 70 ? 1000 : 0) + (i.rs ?? 0);
-  const okRow = x => x.n >= 100 && x.h1 > 0 && x.h2 > 0 && x.ex > 0;
-  return Object.entries(BASE).map(([id, [name, desc]]) => {
-    const xs = all.filter(x => x[1].k === id).sort((a, b) => key(b) - key(a)), g = BBT?.signs?.find(s => s.key === id);
-    const r = g?.rows.find(x => x.name === '絞り込みなし'), r2 = g?.rows.find(x => x.name === '両方');
-    const best = r2?.n >= 5 ? `<br>RS70以上＋増益なら${r2.n}件・平均${sgn(r2.mean, 2)}・PF${r2.pf ?? '—'}${r2.n < 100 ? '（件数不足）' : okRow(r2) ? '（◎）' : ''}` : '';
-    const res = !r ? '成績は未検証' : r.n < 5 ? `過去${r.n}件のみ・検証できず` : `過去${r.n}件・平均${sgn(r.mean, 2)}・PF${r.pf ?? '—'}${okRow(r) ? '（◎目安を満たす）' : r.n < 100 ? '（件数が少なく判断できず）' : '（目安に届かず）'}`;
-    return `<details class="card" ${xs.length && xs.some(x => x[1].stage === 'break') ? 'open' : ''}><summary><b>${name}（${xs.length}）</b> <span class="meta">${desc}</span><br><span class="meta">${res}${best}</span>${id === 'DB' ? '<br><span class="pill ok">RS70以上＋増益だけ通知あり</span>' : ''}</summary>${xs.slice(0, 15).map(baseRow).join('') || '<div class="empty">ありません</div>'}${xs.length > 15 ? `<p class="note">ほか${xs.length - 15}銘柄（RSの高い順に15銘柄まで表示）</p>` : ''}</details>`;
-  }).join('');
+// 買い候補：10年の検証で採用した2つの形だけ（RS70以上＋増益・黒字転換）。通知（scripts/notify.py）と同じ条件
+function buys() {
+  const ok = D.items.filter(i => !DISC.tob?.[i.code] && i.rs >= 70);
+  return [...ok.filter(i => i.cup?.good === true).map(i => ({ i, k: i.cup, brk: i.cup.stage === 'break', cup: true })),
+    ...ok.filter(i => i.good === true).flatMap(i => (i.bases || []).filter(k => k.k === 'DB').map(k => ({ i, k, brk: k.stage === 'break', cup: false })))]
+    .sort((a, b) => b.brk - a.brk || b.i.rs - a.i.rs);
 }
 function cupView() {
-  return `${logView()}<div class="sec">カップウィズハンドル</div>${cupPart()}<div class="sec">そのほかの形（通知はダブルボトムだけ）</div>${basesView()}
-    <p class="note">終値が買い場を超えて+5%以内、出来高が50日平均の1.4倍以上、当日の値幅の上半分で引けたら「上抜け」です。「形成中」は買い場まで5%以内の銘柄です。1つの銘柄が2つの形に当たることもあります。◎の目安は「100件以上・前半も後半もプラス・TOPIXを上回る」です。</p>`;
-}
-function cupPart() {
-  if (!D.cupOn) return '<div class="empty">カップの判定は、次回のスクリーニングから表示されます</div>';
-  const all = D.items.filter(i => i.cup && !DISC.tob?.[i.code]).sort((a, b) => cupBest(b) - cupBest(a) || (b.rs ?? 0) - (a.rs ?? 0));
-  const brk = all.filter(i => i.cup.stage === 'break'), hd = all.filter(i => i.cup.stage === 'handle');
-  return `<div class="sec">今日ハンドルを上抜け（${brk.length}）</div>${brk.map(cupRow).join('') || '<div class="empty">ありません</div>'}
-    <div class="sec">ハンドル形成中：上抜けを待つ（${hd.length}）</div>${hd.map(cupRow).join('') || '<div class="empty">ありません</div>'}
-    <p class="note">30%以上上げたあと、7〜50週・深さ12〜33%の丸いカップを作って前の高値の近くまで戻り、5〜25日の小さな下げ（ハンドル、12%以内・出来高は減少）を作っている銘柄です。買い場はハンドルの高値で、終値で出来高1.4倍以上を伴って超えたら「上抜け」です。RS70以上だけを通知します。◎は、過去の検証で成績が良かった「RS70以上＋増益・黒字転換」の銘柄で、先頭に並べています。検証は上抜けた日の終値で買った成績です。形の判定は機械的なので、買う前にチャートを見て確認してください。過去の成績は「底打ち」タブの下にあります。</p>`;
+  if (!D.cupOn && !D.basesOn) return sigBanner() + '<div class="empty">買い候補は、次回のスクリーニングから表示されます</div>' + logView();
+  const xs = buys(), part = (h, f) => { const a = xs.filter(f); return `<div class="sec">${h}（${a.length}）</div>${a.map(x => x.cup ? cupRow(x.i) : baseRow([x.i, x.k])).join('') || '<div class="empty">ありません</div>'}`; };
+  const ms = D.market?.state || '不明';
+  return `${sigBanner()}${ms !== '上昇トレンド' ? `<p class="note">⚠ 地合いが「${esc(ms)}」です。過去の検証では、弱い地合いだと成績が落ちた形です。</p>` : ''}
+    ${part('今日上抜け', x => x.brk)}${part('カップ：上抜けを待つ', x => !x.brk && x.cup)}${part('ダブルボトム：上抜けを待つ', x => !x.brk && !x.cup)}
+    <p class="note">過去の検証（2018/07〜2026/12）で採用した2つの形のうち、RS70以上で増益か黒字転換の銘柄だけを出しています。終値が買い場を超えて、出来高が50日平均の1.4倍以上なら「上抜け」です。検証は、上抜けた日の終値で買い、損切りか25日線の終値割れで売った成績です。形の判定は機械的なので、買う前にチャートで確認してください。</p>
+    ${logView()}`;
 }
 
 function secRank(name) {
@@ -611,25 +523,26 @@ function marketView() {
     ${sigCards()}
     ${perfView()}
     <div class="sec">通過銘柄数の推移</div>
-    <article class="card">${Object.entries(HIST).slice(-30).map(([d, c]) => `<div class="meta" style="display:flex;gap:8px"><span style="width:44px">${d.slice(5).replace('-', '/')}</span><span style="flex:1;background:var(--accent-soft);border-radius:4px"><span style="display:block;height:12px;border-radius:4px;background:var(--accent);width:${Math.min(100, c.length / Math.max(...Object.values(HIST).map(x => x.length), 1) * 100)}%"></span></span><span style="width:32px;text-align:right">${c.length}</span></div>`).join('') || '<div class="empty">まだ記録がありません</div>'}</article>`;
+    <article class="card">${Object.entries(HIST).slice(-30).map(([d, c]) => `<div class="meta" style="display:flex;gap:8px"><span style="width:44px">${d.slice(5).replace('-', '/')}</span><span style="flex:1;background:var(--accent-soft);border-radius:4px"><span style="display:block;height:12px;border-radius:4px;background:var(--accent);width:${Math.min(100, c.length / Math.max(...Object.values(HIST).map(x => x.length), 1) * 100)}%"></span></span><span style="width:32px;text-align:right">${c.length}</span></div>`).join('') || '<div class="empty">まだ記録がありません</div>'}</article>
+    <div class="sec">投げ売り局面・売られすぎ</div>${washoutBanner()}
+    <details id="os" ${state.osOpen ?? D.washout?.active ? 'open' : ''}><summary class="meta">売られすぎの銘柄を見る ›</summary>${oversoldView()}</details>
+    <div class="sec">検証結果</div>
+    <details><summary class="meta">試した買い方の成績と合否を見る ›</summary>${BBT?.signs?.length ? '<div class="copybar"><button class="copybtn" data-copy="bt">バックテストの全結果をコピー</button></div>' : ''}
+      ${btView()}${scoreView()}${checkView()}${themeView()}${hiddenView()}</details>`;
 }
 
 function render() {
   document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === state.tab));
   const m = $('#main');
   if (!D) return;
-  const pass = D.items.filter(i => i.ttPass === 8), near = D.items.filter(i => i.ttPass === 7);
-  $('#n-pass').textContent = pass.length; $('#n-near').textContent = near.length;
-  $('#n-brev').textContent = D.items.filter(i => i.b || i.g).length;
-  $('#n-cup').textContent = D.items.filter(i => i.cup || i.bases).length;
+  const pass = D.items.filter(i => i.ttPass === 8);
+  $('#n-pass').textContent = pass.length;
+  $('#n-cup').textContent = buys().length;
   const ms = D.market?.state || '不明';
   $('#sub').innerHTML = `${D.asof.replaceAll('-', '/')} 終値・${D.count}銘柄　地合い <span class="mkt ${ms === '上昇トレンド' ? 'good' : ms.startsWith('注意') ? 'warn' : 'bad'}">${esc(ms)}</span>`;
-  if (state.tab === 'pass') m.innerHTML = sigBanner() + picks() + list(pass);
-  else if (state.tab === 'near') m.innerHTML = list(near);
+  if (state.tab === 'pass') m.innerHTML = list(pass);
   else if (state.tab === 'market') m.innerHTML = marketView();
   else if (state.tab === 'sector') m.innerHTML = sectorView();
-  else if (state.tab === 'oversold') m.innerHTML = oversoldView();
-  else if (state.tab === 'brev') m.innerHTML = bView();
   else if (state.tab === 'cup') m.innerHTML = cupView();
   else {
     // 入力欄は作り直さず、結果だけ書き換える（作り直すと日本語入力の変換やキーボードが切れるため）
@@ -648,8 +561,8 @@ function render() {
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
     update();
   }
-  if (['pass', 'near'].includes(state.tab)) m.insertAdjacentHTML('beforeend',
-    `<p class="note">トレンドテンプレートはミネルヴィニ、C・A・N・S・L・I・M は O'Neil の目安を機械的に当てはめたものです。株価・決算は Yahoo Finance の無料データ（非公式）で、誤りや欠けがあり得ます。VCP候補は値幅と出来高の縮小から自動判定したもので、チャートの目視確認が必要です。投資判断はご自身で行ってください。</p>`);
+  if (state.tab === 'pass') m.insertAdjacentHTML('beforeend',
+    `<p class="note">トレンドテンプレートはミネルヴィニ、C・A・N・S・L・I・M は O'Neil の目安を機械的に当てはめたものです。株価・決算は J-Quants のデータです。VCP候補は値幅と出来高の縮小から自動判定したもので、チャートの目視確認が必要です。投資判断はご自身で行ってください。</p>`);
   const s = $('#sort'); if (s) s.onchange = () => { state.sort = s.value; store.set('sort', s.value); render(); };
   const mo = $('#more'); if (mo) mo.onclick = () => { state.limit += 60; render(); };
 }
@@ -750,6 +663,7 @@ async function copyList(kind) {
   }
   toast(bt ? '検証の結果をコピーしました' : `${arr.length}銘柄をコピーしました`);
 }
+document.addEventListener('toggle', e => { if (e.target.id === 'os') state.osOpen = e.target.open; }, true);
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-copy]');
   if (c) { copyList(c.dataset.copy); return; }
